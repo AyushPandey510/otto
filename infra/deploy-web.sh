@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.."
 out() { aws cloudformation describe-stacks --stack-name "$STACK" \
           --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 BUCKET="$(out WebBucketName)"
+if [ -z "$BUCKET" ] || [ "$BUCKET" = "None" ]; then
+  echo "This stack has no web bucket (deployed with UseCloudFront=false). Run the web app locally instead:"
+  echo "  cd apps/web && LINKVAULT_API=$(out ApiUrl) npm run dev"
+  exit 1
+fi
 DIST="$(out DistributionId)"
 (cd apps/web && npm ci && npm run build)
 # Hashed assets cache forever; everything else (index.html, manifest, sw.js) must revalidate.

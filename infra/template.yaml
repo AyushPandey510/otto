@@ -40,10 +40,17 @@ Parameters:
   WorkerConcurrency:
     Type: Number
     Default: 10
-    Description: Max parallel worker Lambdas. Caps the fetch rate and cost.
+    Description: Max parallel worker Lambdas (SQS MaximumConcurrency, 2-1000). Caps the fetch rate and cost. No reserved concurrency, so new accounts with a 10-function limit can deploy.
   AlarmEmail:
     Type: String
     Default: ""
+  UseCloudFront:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      false = skip CloudFront and the web bucket (for accounts AWS has not yet verified for CloudFront).
+      The API is then reached directly at the ApiUrl output, and the web app runs locally against it.
   GoogleClientId:
     Type: String
     Default: ""
@@ -59,11 +66,14 @@ Rules:
         AssertDescription: Stage=prod needs an ACM certificate in us-east-1 (CertificateArn).
       - Assert: !Equals [!Ref MailProvider, ses]
         AssertDescription: Stage=prod needs MailProvider=ses so password-reset emails are sent.
+      - Assert: !Equals [!Ref UseCloudFront, "true"]
+        AssertDescription: Stage=prod needs UseCloudFront=true.
 
 Conditions:
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
   IsProd: !Equals [!Ref Stage, prod]
+  UseCdn: !Equals [!Ref UseCloudFront, "true"]
 
 Globals:
   Function:
@@ -79,9 +89,11 @@ Globals:
         LINKVAULT_QUEUE: sqs
         LINKVAULT_QUEUE_URL: !Ref JobsQueue
         # Without a custom domain (dev/staging) the web app and API share the CloudFront origin.
-        LINKVAULT_PUBLIC_URL: !If [HasDomain, !Sub "https://${DomainName}", !Ref AWS::NoValue]
-        LINKVAULT_CORS_ORIGINS: !If [HasDomain, !Sub "https://${DomainName}", !Ref AWS::NoValue]
-        LINKVAULT_ORIGIN_SECRET: !Ref OriginSecret
+        # Without CloudFront, the web app runs on a laptop (Vite on :5173, Expo web on :8081) and calls
+        # the API Gateway URL directly, so the origin-secret check is off.
+        LINKVAULT_PUBLIC_URL: !If [HasDomain, !Sub "https://${DomainName}", !If [UseCdn, !Ref AWS::NoValue, "http://localhost:5173"]]
+        LINKVAULT_CORS_ORIGINS: !If [HasDomain, !Sub "https://${DomainName}", !If [UseCdn, !Ref AWS::NoValue, "http://localhost:5173,http://localhost:8081"]]
+        LINKVAULT_ORIGIN_SECRET: !If [UseCdn, !Ref OriginSecret, ""]
         LINKVAULT_MAIL: !Ref MailProvider
         LINKVAULT_MAIL_FROM: !Ref MailFrom
         LINKVAULT_STUCK_AFTER_S: "300"
@@ -171,7 +183,6 @@ Resources:
       PackageType: Image
       ImageConfig: { Command: [linkvault.lambda_handlers.worker] }
       Timeout: 120
-      ReservedConcurrentExecutions: !Ref WorkerConcurrency
       Events:
         Jobs:
           Type: SQS
@@ -211,6 +222,7 @@ Resources:
 
   # ------------------------------------------------------------------ web app (S3 + CloudFront)
   WebBucket:
+    Condition: UseCdn
     Type: AWS::S3::Bucket
     Properties:
       PublicAccessBlockConfiguration:
@@ -225,6 +237,7 @@ Resources:
         Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
 
   WebBucketPolicy:
+    Condition: UseCdn
     Type: AWS::S3::BucketPolicy
     Properties:
       Bucket: !Ref WebBucket
@@ -239,6 +252,7 @@ Resources:
                 AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
   WebOAC:
+    Condition: UseCdn
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
@@ -249,6 +263,7 @@ Resources:
 
   # SPA routing: any path without a file extension serves index.html (API paths never reach this).
   SpaRewrite:
+    Condition: UseCdn
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub linkvault-${Stage}-spa
@@ -262,6 +277,7 @@ Resources:
         }
 
   ApiOriginRequestPolicy:
+    Condition: UseCdn
     Type: AWS::CloudFront::OriginRequestPolicy
     Properties:
       OriginRequestPolicyConfig:
@@ -273,6 +289,7 @@ Resources:
           Headers: [Authorization, Content-Type, User-Agent, X-Request-ID, CloudFront-Viewer-Address, Origin]
 
   SecurityHeaders:
+    Condition: UseCdn
     Type: AWS::CloudFront::ResponseHeadersPolicy
     Properties:
       ResponseHeadersPolicyConfig:
@@ -287,6 +304,7 @@ Resources:
             ContentSecurityPolicy: "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self' data:; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
   Distribution:
+    Condition: UseCdn
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
@@ -382,13 +400,20 @@ Resources:
 
 Outputs:
   AppUrl:
+    Condition: UseCdn
     Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+  ApiUrl:
+    Description: The API (API Gateway). With UseCloudFront=true it only answers requests that came through CloudFront.
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
   CloudFrontDomain:
+    Condition: UseCdn
     Description: Point your DomainName's DNS (CNAME / Route 53 alias) here.
     Value: !GetAtt Distribution.DomainName
   DistributionId:
+    Condition: UseCdn
     Value: !Ref Distribution
   WebBucketName:
+    Condition: UseCdn
     Value: !Ref WebBucket
   TableName:
     Value: !Ref Table

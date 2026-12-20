@@ -46,6 +46,10 @@ export async function googleIdToken(webClientId: string): Promise<string | null>
   } catch (e) {
     if (isErrorWithCode(e) && (e.code === statusCodes.SIGN_IN_CANCELLED || e.code === statusCodes.IN_PROGRESS)) return null
     if (isErrorWithCode(e) && e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) throw new GoogleUnavailable('Google Play services are missing or out of date')
+    // DEVELOPER_ERROR (10): Google Cloud has no Android client for this package + signing SHA-1.
+    if (isErrorWithCode(e) && (String(e.code) === '10' || e.code === 'DEVELOPER_ERROR')) {
+      throw new GoogleUnavailable('Google doesn\'t recognise this app build yet (add an Android OAuth client for app.linkvault.mobile with this build\'s SHA-1)')
+    }
     throw e
   } finally {
     try { await GoogleSignin.signOut() } catch { /* nothing to sign out of */ }

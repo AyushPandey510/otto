@@ -4,18 +4,16 @@
     "slug": "linkvault",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "icon": "./assets/app-icon.png",
+    "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.linkvault.mobile"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#DDF1F3",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/app-icon.png",
+        "backgroundColor": "#FFE9DF"
       },
       "predictiveBackGestureEnabled": false,
       "package": "app.linkvault.mobile"
@@ -39,7 +37,16 @@
         }
       ],
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-logo.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFE9DF"
+        }
+      ]
     ],
     "scheme": "linkvault"
   }
