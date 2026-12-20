@@ -9,6 +9,7 @@ Two layers, as in the architecture doc:
 Item layout (PK / SK, GSI1PK / GSI1SK):
   User           U#<uid>            PROFILE
   Email -> user  EMAIL#<email>      EMAIL                 (makes emails unique)
+  Google -> user GOOGLE#<sub>       GOOGLE                (one LinkVault account per Google account)
   Session token  TOK#<sha256>       TOK                   GSI1: U#<uid>#TOK / <id>      TTL
   Reset token    RESET#<sha256>     RESET                                               TTL
   Category       U#<uid>            CAT#<id>
@@ -21,6 +22,7 @@ IDs are integers (time in ms * 1000 + random) so the existing clients keep worki
 """
 from __future__ import annotations
 
+import os
 import secrets
 import time
 from collections.abc import Iterator
@@ -32,7 +34,7 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import settings
 
@@ -97,10 +99,13 @@ class Model:
 class User(Model):
     id: int
     email: str
-    password_hash: str
+    password_hash: str | None = None    # None for accounts that only sign in with Google
     created_at: datetime | None = None
     reset_hash: str | None = None
     reset_expires_at: datetime | None = None
+    google_sub: str | None = None       # linked Google account id
+    # True once the owner proved they read this inbox (Google said so, or they used a reset link).
+    email_verified: bool = False
 
 
 @dataclass
@@ -197,9 +202,23 @@ def _link_sk(link_id: int) -> str:
 QUEUED = ("pending", "processing")
 
 
+def _bypass_proxy_for(endpoint: str) -> None:
+    """Never send DynamoDB Local traffic through an HTTP(S)/SOCKS proxy set in the shell."""
+    from urllib.parse import urlsplit
+    host = urlsplit(endpoint).hostname or ""
+    if host not in {"localhost", "127.0.0.1", "::1", "dynamodb", "host.docker.internal"}:
+        return
+    for var in ("NO_PROXY", "no_proxy"):
+        entries = [e.strip() for e in os.environ.get(var, "").split(",") if e.strip()]
+        if host not in entries:
+            os.environ[var] = ",".join([*entries, host])
+
+
 class Store:
     def __init__(self, table_name: str | None = None, resource=None):
         self.table_name = table_name or settings.table_name
+        if resource is None and settings.dynamodb_endpoint:
+            _bypass_proxy_for(settings.dynamodb_endpoint)
         self.ddb = resource or boto3.resource(
             "dynamodb", endpoint_url=settings.dynamodb_endpoint,
             config=Config(retries={"max_attempts": 5, "mode": "standard"}, connect_timeout=3, read_timeout=5))
@@ -207,6 +226,28 @@ class Store:
         self.client = self.ddb.meta.client
 
     # ------------------------------------------------------------ schema (dev/tests; prod uses SAM)
+
+    def ensure_table(self, wait_seconds: float = 30.0) -> None:
+        """Dev/tests: wait for DynamoDB Local to answer, then create the table if it is missing.
+
+        DynamoDB Local takes a few seconds to start after `docker compose up`, and while it
+        starts Docker accepts the TCP connection and then resets it. Retry instead of crashing.
+        """
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                names = self.client.list_tables()["TableNames"]
+                break
+            except (BotoCoreError, ConnectionError) as e:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"DynamoDB is not answering at {settings.dynamodb_endpoint or 'AWS'} after "
+                        f"{wait_seconds:.0f}s ({type(e).__name__}). Start it with `docker compose up -d dynamodb` "
+                        "and check that DYNAMODB_ENDPOINT_URL uses the port in docker-compose.yml "
+                        "(`docker compose port dynamodb 8001` shows it), or just run ./dev.sh") from e
+                time.sleep(1)
+        if self.table_name not in names:
+            self.create_table()
 
     def create_table(self) -> None:
         self.client.create_table(
@@ -267,14 +308,21 @@ class Store:
 
     # ------------------------------------------------------------ users
 
-    def create_user(self, email: str, password_hash: str, default_categories: list[str]) -> User:
-        user = User(id=new_id(), email=email, password_hash=password_hash, created_at=utcnow())
+    def create_user(self, email: str, password_hash: str | None, default_categories: list[str],
+                    google_sub: str | None = None) -> User:
+        user = User(id=new_id(), email=email, password_hash=password_hash, created_at=utcnow(),
+                    google_sub=google_sub, email_verified=google_sub is not None)
+        items = [
+            {"Put": {"TableName": self.table_name, "Item": {"PK": f"EMAIL#{email}", "SK": "EMAIL", "user_id": user.id},
+                     "ConditionExpression": "attribute_not_exists(PK)"}},
+            {"Put": {"TableName": self.table_name, "Item": {"PK": _u(user.id), "SK": "PROFILE", **user.attrs()}}},
+        ]
+        if google_sub:
+            items.append({"Put": {"TableName": self.table_name,
+                                  "Item": {"PK": f"GOOGLE#{google_sub}", "SK": "GOOGLE", "user_id": user.id},
+                                  "ConditionExpression": "attribute_not_exists(PK)"}})
         try:
-            self.client.transact_write_items(TransactItems=[
-                {"Put": {"TableName": self.table_name, "Item": {"PK": f"EMAIL#{email}", "SK": "EMAIL", "user_id": user.id},
-                         "ConditionExpression": "attribute_not_exists(PK)"}},
-                {"Put": {"TableName": self.table_name, "Item": {"PK": _u(user.id), "SK": "PROFILE", **user.attrs()}}},
-            ])
+            self.client.transact_write_items(TransactItems=items)
         except ClientError as e:
             if e.response["Error"]["Code"] == "TransactionCanceledException":
                 raise Conflict("email already registered") from None
@@ -294,6 +342,32 @@ class Store:
         item = self.t.get_item(Key={"PK": f"EMAIL#{email}", "SK": "EMAIL"}).get("Item")
         return self.get_user(int(item["user_id"])) if item else None
 
+    def get_user_by_google(self, sub: str) -> User | None:
+        item = self.t.get_item(Key={"PK": f"GOOGLE#{sub}", "SK": "GOOGLE"}).get("Item")
+        return self.get_user(int(item["user_id"])) if item else None
+
+    def link_google(self, user: User, sub: str, clear_password: bool = False) -> None:
+        """Attach a Google account to an existing user. Conflict if either side is already linked."""
+        names = {"#g": "google_sub", "#v": "email_verified"}
+        expr = "SET #g = :g, #v = :v"
+        if clear_password:
+            names["#p"] = "password_hash"
+            expr += " REMOVE #p"
+        try:
+            self.client.transact_write_items(TransactItems=[
+                {"Put": {"TableName": self.table_name,
+                         "Item": {"PK": f"GOOGLE#{sub}", "SK": "GOOGLE", "user_id": user.id},
+                         "ConditionExpression": "attribute_not_exists(PK)"}},
+                {"Update": {"TableName": self.table_name, "Key": {"PK": _u(user.id), "SK": "PROFILE"},
+                            "UpdateExpression": expr, "ExpressionAttributeNames": names,
+                            "ExpressionAttributeValues": {":g": sub, ":v": True},
+                            "ConditionExpression": "attribute_exists(PK) AND attribute_not_exists(#g)"}},
+            ])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "TransactionCanceledException":
+                raise Conflict("Google account already linked") from None
+            raise
+
     def update_user(self, uid: int, **values) -> None:
         self._update({"PK": _u(uid), "SK": "PROFILE"}, values)
 
@@ -308,6 +382,8 @@ class Store:
             for k in keys:
                 bw.delete_item(Key=k)
             bw.delete_item(Key={"PK": f"EMAIL#{user.email}", "SK": "EMAIL"})
+            if user.google_sub:
+                bw.delete_item(Key={"PK": f"GOOGLE#{user.google_sub}", "SK": "GOOGLE"})
 
     # ------------------------------------------------------------ sessions
 

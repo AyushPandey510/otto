@@ -6,6 +6,8 @@ import { useMe } from '../hooks'
 import { deviceName, isPhone, newPasswordProblem, passwordError } from '../lib/account'
 import { fullDate, timeAgo } from '../lib/format'
 import { prefs } from '../lib/store'
+import { googleSignedOut } from '../lib/google'
+import { GoogleButton } from './GoogleButton'
 import { Icon } from './Icon'
 import { Otto } from './Otto'
 import { PasswordInput } from './PasswordInput'
@@ -15,7 +17,7 @@ import { Skel } from './ui'
 /** Forget this browser's session locally (the server side is handled by the caller). */
 function useSignOutHere() {
   const qc = useQueryClient()
-  return () => { tokenStore.set(null); qc.clear() }
+  return () => { tokenStore.set(null); qc.clear(); googleSignedOut() }
 }
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -44,6 +46,17 @@ export function AccountSection() {
   const qc = useQueryClient()
   const signOutHere = useSignOutHere()
   const [pwOpen, setPwOpen] = useState(false)
+  const [linkSent, setLinkSent] = useState(false)
+  const googleOnly = me.data?.has_password === false
+
+  async function emailSetPasswordLink() {
+    if (!me.data?.email) return
+    try {
+      await api.requestPasswordReset(me.data.email)
+      setLinkSent(true)
+      toast({ text: `We emailed ${me.data.email} a link to set a password.`, tone: 'ok', ms: 6000 })
+    } catch { toast({ text: "Couldn't send the email. Try again in a minute.", tone: 'err' }) }
+  }
 
   async function logout() {
     try { await api.logout() } catch { /* the token is dropped locally either way */ }
@@ -57,14 +70,21 @@ export function AccountSection() {
         <span className="avatar">{(me.data?.email?.[0] ?? '·').toUpperCase()}</span>
         <div className="grow">
           <b>{me.data?.email ?? '…'}</b>
-          <p className="small muted">{me.data?.created_at ? `With LinkVault since ${fullDate(me.data.created_at)}. ` : ''}Your saved links are private to you.</p>
+          <p className="small muted">{me.data?.created_at ? `With LinkVault since ${fullDate(me.data.created_at)}. ` : ''}{me.data?.google ? 'Signs in with Google. ' : ''}Your saved links are private to you.</p>
         </div>
         <button className="btn" onClick={logout}><Icon name="logout" size={18} />Log out</button>
       </div>
-      <div className="setrow">
-        <div className="grow"><b>Password</b><p className="small muted">Changing it signs you out on every other device.</p></div>
-        <button className="btn" onClick={() => setPwOpen(true)}><Icon name="lock" size={18} />Change password</button>
-      </div>
+      {googleOnly ? (
+        <div className="setrow">
+          <div className="grow"><b>Password</b><p className="small muted">You sign in with Google, so there's no password yet. Want one too? We'll email you a link to set it.</p></div>
+          <button className="btn" disabled={linkSent} onClick={emailSetPasswordLink}><Icon name="lock" size={18} />{linkSent ? 'Link sent' : 'Set a password'}</button>
+        </div>
+      ) : (
+        <div className="setrow">
+          <div className="grow"><b>Password</b><p className="small muted">Changing it signs you out on every other device.</p></div>
+          <button className="btn" onClick={() => setPwOpen(true)}><Icon name="lock" size={18} />Change password</button>
+        </div>
+      )}
       {pwOpen && <ChangePasswordDialog onClose={() => setPwOpen(false)} onDone={() => {
         setPwOpen(false)
         qc.invalidateQueries({ queryKey: ['sessions'] })
@@ -190,19 +210,25 @@ export function DangerZone() {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const close = () => { setOpen(false); setPw(''); setErr(null) }
+  const googleOnly = me.data?.has_password === false
 
   async function del(e: FormEvent) {
     e.preventDefault()
     if (!pw) return setErr('Enter your password to confirm.')
+    await destroy(() => api.deleteAccount(pw))
+  }
+
+  async function destroy(call: () => Promise<void>) {
     setErr(null); setBusy(true)
     try {
-      await api.deleteAccount(pw)
+      await call()
       const email = me.data?.email
       if (email) prefs.set({ onboarded: prefs.get().onboarded.filter((x) => x !== email) })
       signOutHere()
       toast({ text: 'Your account and all your links are deleted. Take care!', tone: 'ok', ms: 6000 })
-    } catch (ex) { setErr(passwordError(ex)) }
-    finally { setBusy(false) }
+    } catch (ex) {
+      setErr(googleOnly ? 'Pick the same Google account you sign in with.' : passwordError(ex))
+    } finally { setBusy(false) }
   }
 
   return (
@@ -218,6 +244,16 @@ export function DangerZone() {
             <Otto pose="oops" size={72} />
             <p className="grow">Everything in <b>{me.data?.email}</b> goes: all your links, summaries, notes, tags and shelves. We can't bring it back.</p>
           </div>
+          {googleOnly ? (
+            <div className="stack" style={{ gap: 16 }}>
+              <p className="small muted">To confirm it's you, sign in with Google once more. Your account is deleted straight after.</p>
+              {busy ? <p className="small">Deleting…</p> : <GoogleButton text="continue_with" onCredential={(t) => { void destroy(() => api.deleteAccountWithGoogle(t)) }} />}
+              {err && <p className="ferr" role="alert"><Icon name="alert" size={18} />{err}</p>}
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-q" onClick={close} autoFocus>Keep my account</button>
+              </div>
+            </div>
+          ) : (
           <form className="stack" style={{ gap: 16 }} onSubmit={del} noValidate>
             <div className="field">
               <label htmlFor="dpw">Type your password to confirm</label>
@@ -229,6 +265,7 @@ export function DangerZone() {
               <button className="btn btn-d" disabled={busy}>{busy ? 'Deleting…' : 'Delete forever'}</button>
             </div>
           </form>
+          )}
         </Dialog>
       )}
     </section>

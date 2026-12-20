@@ -3,10 +3,12 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ApiError } from '@linkvault/api-client'
 import { api, API_URL, tokenStore } from '../api'
+import { GoogleButton, OrDivider } from '../components/GoogleButton'
 import { Icon } from '../components/Icon'
 import { Otto } from '../components/Otto'
 import { Banner, Button, FieldError, IconButton, Input, T } from '../components/ui'
 import { newPasswordProblem, passwordError } from '../lib/account'
+import { GoogleUnavailable, googleIdToken, useGoogleClientId } from '../lib/google'
 import { C } from '../theme'
 
 /** M02: sign up / log in, with inline errors that say what to do next. */
@@ -19,6 +21,27 @@ export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { 
   const [busy, setBusy] = useState(false)
   const signup = mode === 'signup'
   const strong = pw.length >= 12 || (pw.length >= 8 && /\d/.test(pw) && /[a-z]/i.test(pw))
+  const googleId = useGoogleClientId()
+  const [gBusy, setGBusy] = useState(false)
+
+  async function google() {
+    if (!googleId) return
+    setErr(null); setGBusy(true)
+    try {
+      const idToken = await googleIdToken(googleId)
+      if (!idToken) return // backed out of Google's account picker
+      const r = await api.googleSignIn(idToken, Platform.OS === 'ios' ? 'iPhone' : 'Android phone')
+      if (r.new_account) onSignedUp(r.email)
+      await tokenStore.set(r.token, r.email)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setErr({ text: 'This email is already linked to a different Google account. Log in with your password instead.' })
+      else if (e instanceof ApiError && e.status === 401) setErr({ text: "Google sign-in didn't go through. Please try again." })
+      else if (e instanceof ApiError) setErr({ text: `Google sign-in failed: ${e.message}` })
+      else if (e instanceof GoogleUnavailable) setErr({ text: `${e.message}. Use your email for now.` })
+      else if (e instanceof TypeError) setErr({ text: `Can't reach LinkVault at ${API_URL}. Check your connection and try again.` })
+      else setErr({ text: "Google sign-in didn't work on this phone. Use your email for now." })
+    } finally { setGBusy(false) }
+  }
 
   async function submit() {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setErr({ field: 'email', text: 'Enter your email address, like name@example.com' })
@@ -52,6 +75,10 @@ export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { 
             </View>
           </View>
           {err && !err.field && <Banner tone="err" icon="alert">{err.text}</Banner>}
+          {googleId && <>
+            <GoogleButton title={signup ? 'Sign up with Google' : 'Sign in with Google'} busy={gBusy} onPress={google} />
+            <OrDivider />
+          </>}
           <View style={{ gap: 6 }}>
             <T w={600} size={14} nativeID="l-email">Email</T>
             <Input accessibilityLabelledBy="l-email" value={email} onChangeText={(v) => { setEmail(v); setErr(null) }} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="emailAddress" invalid={err?.field === 'email'} returnKeyType="next" />

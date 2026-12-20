@@ -1,4 +1,5 @@
 """Email + password accounts with opaque, expiring bearer tokens. Stdlib crypto only (scrypt, secrets).
+Google sign-in (google_auth.py) issues the same tokens.
 
 Session model: each login issues a random token; only its SHA-256 is stored. Tokens expire after
 LINKVAULT_TOKEN_TTL_DAYS (DynamoDB TTL also deletes them), or sooner when unused for
@@ -30,7 +31,10 @@ def hash_password(password: str) -> str:
     return f"scrypt${salt.hex()}${dk.hex()}"
 
 
-def verify_password(password: str, stored: str) -> bool:
+def verify_password(password: str, stored: str | None) -> bool:
+    if not stored:  # account signs in with Google only
+        burn_password_check(password)
+        return False
     try:
         _, salt_hex, dk_hex = stored.split("$")
     except ValueError:

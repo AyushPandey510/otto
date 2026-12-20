@@ -30,6 +30,7 @@ from .auth import (
     verify_password,
 )
 from .config import settings
+from .google_auth import GoogleTokenError, GoogleVerifier, make_google_verifier
 from .learning import Personalizer
 from .logging_setup import setup_logging
 from .mailer import Mailer, make_mailer
@@ -89,12 +90,20 @@ class ResetConfirm(BaseModel):
 
 
 class DeleteAccount(BaseModel):
-    password: str = Field(max_length=200)
+    # Confirm with the password, or (accounts that sign in with Google) a fresh Google ID token.
+    password: str | None = Field(default=None, max_length=200)
+    google_id_token: str | None = Field(default=None, max_length=4096)
+
+
+class GoogleIn(BaseModel):
+    id_token: str = Field(min_length=20, max_length=4096)
+    label: str | None = Field(default=None, max_length=100)
 
 
 class TokenOut(BaseModel):
     token: str
     email: str
+    new_account: bool = False   # True right after a Google sign-in created the account (show onboarding)
 
 
 class SaveLink(BaseModel):
@@ -215,7 +224,8 @@ def _matches(out: LinkOut, category, tag, content_type, unread, q) -> bool:
 # ---------------------------------------------------------------- app
 
 def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None,
-               mailer: Mailer | None = None, store: Store | None = None) -> FastAPI:
+               mailer: Mailer | None = None, store: Store | None = None,
+               google: GoogleVerifier | None = None) -> FastAPI:
     setup_logging()
     settings.validate()
     if store is not None:
@@ -225,9 +235,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if settings.create_table:
-            st = get_store()
-            if st.table_name not in st.client.list_tables()["TableNames"]:
-                st.create_table()
+            get_store().ensure_table(settings.dynamodb_wait_seconds)
         if isinstance(app.state.queue, InlineQueue):
             app.state.queue.start()
         yield
@@ -241,6 +249,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
     app.state.queue = queue or make_queue()
     app.state.limiter = limiter or RateLimiter()
     app.state.mailer = mailer or make_mailer()
+    app.state.google = google or make_google_verifier()
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                        allow_headers=["Authorization", "Content-Type"], max_age=600)
@@ -324,6 +333,59 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         token = issue_token(st, user, label=body.label or "web", user_agent=ua(request))
         return TokenOut(token=token, email=user.email)
 
+    def google_identity(request: Request, id_token: str):
+        verifier: GoogleVerifier | None = request.app.state.google
+        if verifier is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Google sign-in is not set up on this server")
+        try:
+            ident = verifier.verify(id_token)
+        except GoogleTokenError as e:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(e)) from None
+        if not ident.email_verified:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google has not verified this email address")
+        return ident
+
+    @app.post("/api/auth/google", response_model=TokenOut)
+    def google_sign_in(body: GoogleIn, request: Request, limiter: RateLimiter = Depends(rl),
+                       st: Store = Depends(db)):
+        """Sign in or sign up with a Google ID token. Links to an existing account with the same email."""
+        ip = client_ip(request)
+        limiter.check("auth-ip", ip, settings.rl_auth_ip)
+        ident = google_identity(request, body.id_token)
+        label = body.label or "web"
+        user = st.get_user_by_google(ident.sub)
+        if user is not None:
+            return TokenOut(token=issue_token(st, user, label=label, user_agent=ua(request)), email=user.email)
+        user = st.get_user_by_email(ident.email)
+        if user is None:
+            limiter.check("signup-ip", ip, settings.rl_signup_ip)
+            try:
+                user = st.create_user(ident.email, None, list(CATEGORIES), google_sub=ident.sub)
+            except Conflict:  # a parallel request created it first
+                user = st.get_user_by_google(ident.sub) or st.get_user_by_email(ident.email)
+                if user is None or user.google_sub != ident.sub:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "try again") from None
+            else:
+                return TokenOut(token=issue_token(st, user, label=label, user_agent=ua(request)),
+                                email=user.email, new_account=True)
+        elif user.google_sub and user.google_sub != ident.sub:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "this email is already linked to a different Google account")
+        elif not user.google_sub:
+            # Same email, password account: link them. If nobody ever proved they own this inbox, the
+            # password may have been set by someone else squatting on the address (account
+            # pre-hijacking), so Google wins: the password is removed and every session signed out.
+            # The owner can set a new password with "Forgot password".
+            untrusted = not user.email_verified
+            try:
+                st.link_google(user, ident.sub, clear_password=untrusted)
+            except Conflict:
+                raise HTTPException(status.HTTP_409_CONFLICT, "try again") from None
+            if untrusted:
+                st.delete_tokens(user.id)
+            log.info("linked Google account", extra={"user_id": user.id, "password_cleared": untrusted})
+        return TokenOut(token=issue_token(st, user, label=label, user_agent=ua(request)), email=user.email)
+
     @app.post("/api/auth/logout", status_code=204)
     def logout(tok: Token = Depends(current_token), st: Store = Depends(db)):
         st.delete_token(tok.token_hash)
@@ -387,17 +449,24 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         _check_password_strength(body.new_password, user.email)
         if not consume_reset_token(st, user, body.token):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "reset link is invalid or has expired")
-        st.update_user(user.id, password_hash=hash_password(body.new_password))
+        # Opening the emailed link proves they own the inbox.
+        st.update_user(user.id, password_hash=hash_password(body.new_password), email_verified=True)
         st.delete_tokens(user.id)
         return TokenOut(token=issue_token(st, user, user_agent=ua(request)), email=user.email)
 
     @app.get("/api/me")
     def me(user: User = Depends(user_dep)):
-        return {"id": user.id, "email": user.email, "created_at": user.created_at}
+        return {"id": user.id, "email": user.email, "created_at": user.created_at,
+                "has_password": bool(user.password_hash), "google": bool(user.google_sub)}
 
     @app.delete("/api/me", status_code=204)
-    def delete_account(body: DeleteAccount, user: User = Depends(user_dep), st: Store = Depends(db)):
-        if not verify_password(body.password, user.password_hash):
+    def delete_account(body: DeleteAccount, request: Request, user: User = Depends(user_dep),
+                       limiter: RateLimiter = Depends(rl), st: Store = Depends(db)):
+        limiter.check("auth-ip", client_ip(request), settings.rl_auth_ip)
+        if body.google_id_token:
+            if not user.google_sub or google_identity(request, body.google_id_token).sub != user.google_sub:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "that Google account is not linked to this one")
+        elif not verify_password(body.password or "", user.password_hash):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "password is wrong")
         # Links, categories and sessions go; shared page items stay (they hold no personal data).
         st.delete_user(user.id)
@@ -589,8 +658,11 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
             learning._vote(st, value, old.category, -1)
 
     @app.get("/api/meta")
-    def meta():
-        return {"categories": list(CATEGORIES), "content_types": CONTENT_TYPES}
+    def meta(request: Request):
+        google: GoogleVerifier | None = request.app.state.google
+        # The apps read the Google client ID from here, so it is configured in one place (the API).
+        return {"categories": list(CATEGORIES), "content_types": CONTENT_TYPES,
+                "google_client_id": google.client_ids[0] if google else None}
 
     @app.get("/healthz", include_in_schema=False)
     def health():

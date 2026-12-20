@@ -39,6 +39,8 @@ class Settings:
     dynamodb_endpoint: str | None = field(default_factory=lambda: os.getenv("DYNAMODB_ENDPOINT_URL") or None)
     # Create the table on startup if missing (development with DynamoDB Local only).
     create_table: bool = field(default_factory=lambda: _bool("LINKVAULT_CREATE_TABLE", False))
+    # How long startup waits for DynamoDB Local to come up before giving up (development only).
+    dynamodb_wait_seconds: float = field(default_factory=lambda: _float("LINKVAULT_DYNAMODB_WAIT", 30.0))
     public_url: str = field(default_factory=lambda: os.getenv("LINKVAULT_PUBLIC_URL", "http://localhost:5173").rstrip("/"))
 
     # ---- categorizing
@@ -94,6 +96,12 @@ class Settings:
     max_sessions_per_user: int = field(default_factory=lambda: _int("LINKVAULT_MAX_SESSIONS", 20))
     reset_token_minutes: int = field(default_factory=lambda: _int("LINKVAULT_RESET_TOKEN_MINUTES", 30))
 
+    # ---- Sign in with Google
+    # The OAuth *web* client ID from Google Cloud (ends in .apps.googleusercontent.com). The web app
+    # and the Android app both ask Google for tokens issued to it. Comma-separate to accept more
+    # (e.g. an old and a new client during a switch). Empty = Google sign-in is off.
+    google_client_ids: tuple[str, ...] = field(default_factory=lambda: _list("LINKVAULT_GOOGLE_CLIENT_ID", ""))
+
     # ---- rate limits ("count/seconds"), counted in DynamoDB so every Lambda instance shares them.
     rate_limits_enabled: bool = field(default_factory=lambda: _bool("LINKVAULT_RATE_LIMITS", True))
     rl_auth_ip: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_AUTH_IP", "20/60"))
@@ -134,6 +142,8 @@ class Settings:
             problems.append("LINKVAULT_QUEUE=sqs and LINKVAULT_QUEUE_URL are required in production")
         if self.mail_provider == "log":
             problems.append("LINKVAULT_MAIL must be ses or smtp so password-reset emails are sent")
+        if any(not c.endswith(".apps.googleusercontent.com") for c in self.google_client_ids):
+            problems.append("LINKVAULT_GOOGLE_CLIENT_ID must be OAuth client IDs ending in .apps.googleusercontent.com")
         if problems:
             raise ConfigError("Unsafe production config:\n- " + "\n- ".join(problems))
 

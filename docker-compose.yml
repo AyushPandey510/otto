@@ -1,15 +1,16 @@
-# Local development: DynamoDB Local + the API.
-#   docker compose up --build        -> API on http://localhost:8000, then run the web app (apps/web)
-# Or run only DynamoDB Local and start the API from your venv:
-#   docker compose up -d dynamodb
-#   DYNAMODB_ENDPOINT_URL=http://localhost:8001 LINKVAULT_CREATE_TABLE=1 uvicorn linkvault.api:app --reload
+# Local development. Easiest: ./dev.sh (starts this, waits for it, then runs the API and web app).
+# By hand:
+#   docker compose up -d dynamodb                  -> DynamoDB Local on localhost:${DYNAMODB_PORT:-8001}
+#   set -a; . ./.env; set +a; uvicorn linkvault.api:app --reload
+# Or everything in Docker:  docker compose up --build   -> API on http://localhost:8000
+# DYNAMODB_PORT is read from .env; change it there if 8001 is taken on your machine.
 services:
   dynamodb:
     image: amazon/dynamodb-local:latest
     command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data", "-port", "8001"]
     user: root
     volumes: [ddbdata:/data]
-    ports: ["8001:8001"]
+    ports: ["${DYNAMODB_PORT:-8001}:8001"]
   app:
     build: .
     env_file: [{ path: .env, required: false }]

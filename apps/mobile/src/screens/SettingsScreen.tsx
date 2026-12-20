@@ -1,9 +1,10 @@
 import { Platform, Pressable, ScrollView, Switch, View, type ViewStyle } from 'react-native'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, API_URL, tokenStore } from '../api'
 import { Header } from '../components/Header'
 import { Icon, type IconName } from '../components/Icon'
 import { Otto } from '../components/Otto'
+import { useToast } from '../components/Toast'
 import { T } from '../components/ui'
 import { useCategories } from '../hooks'
 import { prefs } from '../lib/store'
@@ -36,6 +37,15 @@ export default function SettingsScreen() {
   const nav = useNav()
   const cats = useCategories()
   const qc = useQueryClient()
+  const toast = useToast()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
+  const googleOnly = me.data?.has_password === false
+  const setPassword = async () => {
+    try {
+      await api.requestPasswordReset(tokenStore.email())
+      toast({ text: `We emailed ${tokenStore.email()} a link to set a password.`, tone: 'ok', ms: 6000 })
+    } catch { toast({ text: "Couldn't send the email. Try again in a minute.", tone: 'err' }) }
+  }
   const logout = async () => {
     try { await api.logout() } catch { /* drop the token locally either way */ }
     await tokenStore.set(null); qc.clear()
@@ -67,7 +77,10 @@ export default function SettingsScreen() {
           <Row icon="eye" label="Bigger text" sub="About 12% larger" right={sw(p.big, (v) => prefs.set({ big: v }), 'Bigger text')} />
         </Group>
         <Group title="Account">
-          <Row icon="lock" label="Change password" sub="Signs out your other devices" onPress={() => nav.push({ name: 'password' })} />
+          {me.data?.google && <Row icon="check" label="Signs in with Google" sub={tokenStore.email()} />}
+          {googleOnly
+            ? <Row icon="lock" label="Set a password" sub="We'll email you a link, so you can also log in without Google" onPress={setPassword} />
+            : <Row icon="lock" label="Change password" sub="Signs out your other devices" onPress={() => nav.push({ name: 'password' })} />}
           <Row icon="phone" label="Signed-in devices" sub="See where you're logged in, log out everywhere" onPress={() => nav.push({ name: 'sessions' })} />
           <Row icon="globe" label="Server" sub={API_URL} />
           <Row icon="logout" label="Log out" onPress={logout} />

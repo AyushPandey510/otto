@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { Link as RLink, useNavigate } from 'react-router-dom'
 import { ApiError } from '@linkvault/api-client'
 import { afterAuth, api, tokenStore } from '../api'
+import { GoogleButton, OrDivider } from '../components/GoogleButton'
+import { useGoogleClientId } from '../lib/google'
 import { Icon } from '../components/Icon'
 import { Logo, Otto } from '../components/Otto'
 import { ShelfChip } from '../components/ui'
@@ -17,6 +19,26 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
   const signup = mode === 'signup'
+  const googleOn = useGoogleClientId() !== null
+
+  function signedIn(r: { token: string; email: string }, isNew: boolean) {
+    const done = prefs.get().onboarded.includes(r.email)
+    afterAuth.path = isNew && !done ? '/welcome' : '/'
+    tokenStore.set(r.token, r.email)
+    nav(afterAuth.path, { replace: true })
+  }
+
+  async function google(idToken: string) {
+    setErr(null); setBusy(true)
+    try {
+      const r = await api.googleSignIn(idToken)
+      signedIn(r, !!r.new_account)
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 409) setErr({ text: 'This email is already linked to a different Google account. Log in with your password instead.' })
+      else if (ex instanceof ApiError && ex.status === 401) setErr({ text: "Google sign-in didn't go through. Please try again." })
+      else setErr({ text: "Couldn't reach LinkVault. Check your connection and try again." })
+    } finally { setBusy(false) }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -27,10 +49,7 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
     setErr(null); setBusy(true)
     try {
       const r = signup ? await api.signup(email.trim(), pw) : await api.login(email.trim(), pw)
-      const done = prefs.get().onboarded.includes(r.email)
-      afterAuth.path = signup && !done ? '/welcome' : '/'
-      tokenStore.set(r.token, r.email)
-      nav(afterAuth.path, { replace: true })
+      signedIn(r, signup)
     } catch (ex) {
       if (ex instanceof ApiError && ex.status === 409) setErr({ field: 'email', text: 'This email already has an account.', switchTo: 'login' })
       else if (ex instanceof ApiError && ex.status === 401) setErr({ field: 'pw', text: "That email and password don't match. Check for typos and try again." })
@@ -67,10 +86,14 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
             <p className="muted">{signup ? 'It takes about 20 seconds.' : 'Your shelves are right where you left them.'}</p>
           </div>
           {err && !err.field && <div className="banner b-err" role="alert"><Icon name="alert" size={18} />{err.text}</div>}
+          {googleOn && <>
+            <GoogleButton key={mode} text={signup ? 'signup_with' : 'signin_with'} onCredential={google} />
+            <OrDivider />
+          </>}
           <div className="field">
             <label htmlFor="email">Email</label>
             <input id="email" className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={err?.field === 'email'} aria-describedby={err?.field === 'email' ? 'email-err' : undefined} autoFocus />
+              aria-invalid={err?.field === 'email'} aria-describedby={err?.field === 'email' ? 'email-err' : undefined} autoFocus={!googleOn} />
             {err?.field === 'email' && (
               <p id="email-err" className="ferr" role="alert"><Icon name="alert" size={18} />
                 <span>{err.text}{err.switchTo && <> <button type="button" className="btn-q" style={{ border: 0, background: 'none', padding: 0, color: 'var(--lag)', fontWeight: 700, textDecoration: 'underline' }} onClick={() => switchMode('login')}>Log in instead</button></>}</span>

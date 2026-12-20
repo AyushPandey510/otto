@@ -45,6 +45,7 @@ To try the rest of the app in Expo Go, pass `options={{ disabled: true }}` to `S
 **Browser preview** (quick look, no share menu): `npx expo install react-native-web react-dom @expo/metro-runtime` then `npx expo start --web`. Add `http://localhost:8081` to `LINKVAULT_CORS_ORIGINS` on the API.
 
 ## Notes
+- Sign in with Google uses `@react-native-google-signin/google-signin` (native, so rebuild after `npm install`). The button only appears when the API has `LINKVAULT_GOOGLE_CLIENT_ID` set, and Android also needs an Android OAuth client with this build's SHA-1. Steps: "Sign in with Google" in the root README.
 - Token is stored in the device keychain/keystore (`expo-secure-store`); preferences and the offline outbox in AsyncStorage.
 - The shared API client lives in `../../packages/api-client`; `metro.config.js` and `tsconfig.json` point to it.
 - Release builds need the API on HTTPS (Android blocks plain HTTP in release).

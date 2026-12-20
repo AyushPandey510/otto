@@ -67,6 +67,24 @@ export interface Me {
   id: number;
   email: string;
   created_at?: string;
+  /** False for accounts that only sign in with Google (no password set yet). */
+  has_password?: boolean;
+  /** A Google account is linked. */
+  google?: boolean;
+}
+
+export interface Meta {
+  categories: string[];
+  content_types: string[];
+  /** OAuth web client ID for Sign in with Google, or null when the server has it switched off. */
+  google_client_id: string | null;
+}
+
+export interface AuthResult {
+  token: string;
+  email: string;
+  /** Set by Google sign-in when it just created the account (show onboarding). */
+  new_account?: boolean;
 }
 
 /** A signed-in device or browser. */
@@ -168,10 +186,14 @@ export function createClient({ baseUrl, getToken, onUnauthorized }: ClientOption
   };
 
   return {
+    meta: () => request<Meta>("/api/meta", { auth: false }),
     signup: (email: string, password: string) =>
-      request<{ token: string; email: string }>("/api/auth/signup", { method: "POST", body: { email, password }, auth: false }),
+      request<AuthResult>("/api/auth/signup", { method: "POST", body: { email, password }, auth: false }),
     login: (email: string, password: string) =>
-      request<{ token: string; email: string }>("/api/auth/login", { method: "POST", body: { email, password }, auth: false }),
+      request<AuthResult>("/api/auth/login", { method: "POST", body: { email, password }, auth: false }),
+    /** Exchange the ID token from a Google button for a LinkVault session (signs up on first use). */
+    googleSignIn: (idToken: string, label?: string) =>
+      request<AuthResult>("/api/auth/google", { method: "POST", body: { id_token: idToken, label: label ?? null }, auth: false }),
     me: () => request<Me>("/api/me"),
     logout: () => request<void>("/api/auth/logout", { method: "POST" }),
     logoutAll: () => request<void>("/api/auth/logout-all", { method: "POST" }),
@@ -186,6 +208,9 @@ export function createClient({ baseUrl, getToken, onUnauthorized }: ClientOption
     confirmPasswordReset: (token: string, newPassword: string) =>
       request<{ token: string; email: string }>("/api/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword }, auth: false }),
     deleteAccount: (password: string) => request<void>("/api/me", { method: "DELETE", body: { password } }),
+    /** For accounts without a password: confirm with a fresh Google ID token instead. */
+    deleteAccountWithGoogle: (idToken: string) =>
+      request<void>("/api/me", { method: "DELETE", body: { google_id_token: idToken } }),
 
     listLinks: (q: LinkQuery = {}) => request<LinkPage>(`/api/links${qs(q)}`),
     getLink: (id: number) => request<Link>(`/api/links/${id}`),

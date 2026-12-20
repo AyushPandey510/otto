@@ -44,6 +44,10 @@ Parameters:
   AlarmEmail:
     Type: String
     Default: ""
+  GoogleClientId:
+    Type: String
+    Default: ""
+    Description: OAuth web client ID for Sign in with Google (ends in .apps.googleusercontent.com). Empty = off.
 
 Rules:
   ProdNeedsDomain:
@@ -81,6 +85,7 @@ Globals:
         LINKVAULT_MAIL: !Ref MailProvider
         LINKVAULT_MAIL_FROM: !Ref MailFrom
         LINKVAULT_STUCK_AFTER_S: "300"
+        LINKVAULT_GOOGLE_CLIENT_ID: !Ref GoogleClientId
 
 Resources:
   # ------------------------------------------------------------------ data
@@ -279,7 +284,7 @@ Resources:
           ReferrerPolicy: { ReferrerPolicy: strict-origin-when-cross-origin, Override: true }
           ContentSecurityPolicy:
             Override: true
-            ContentSecurityPolicy: "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+            ContentSecurityPolicy: "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self' data:; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
   Distribution:
     Type: AWS::CloudFront::Distribution

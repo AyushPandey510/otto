@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@linkvault/api-client'
 import { api, tokenStore } from '../api'
+import { GoogleButton } from '../components/GoogleButton'
 import { Header } from '../components/Header'
 import { Icon } from '../components/Icon'
 import { Otto } from '../components/Otto'
@@ -12,6 +13,7 @@ import { Sheet } from '../components/Sheet'
 import { useToast } from '../components/Toast'
 import { Banner, Button, FieldError, RowSkeletons, T } from '../components/ui'
 import { deviceName, isPhone, newPasswordProblem, passwordError } from '../lib/account'
+import { GoogleUnavailable, googleIdToken, useGoogleClientId } from '../lib/google'
 import { fullDate, timeAgo } from '../lib/format'
 import { prefs } from '../lib/store'
 import { useNav } from '../nav'
@@ -135,23 +137,42 @@ export function SessionsScreen() {
   )
 }
 
-/** Delete account: explains what goes, asks for the password. */
+/** Delete account: explains what goes, asks for the password (or Google, for Google-only accounts). */
 export function DeleteAccountScreen() {
   const toast = useToast()
   const email = tokenStore.email()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
+  const googleOnly = me.data?.has_password === false
+  const googleId = useGoogleClientId()
   const [pw, setPw] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  async function del() {
-    if (!pw) return setErr('Enter your password to confirm.')
+  async function destroy(call: () => Promise<void>) {
     setErr(null); setBusy(true)
     try {
-      await api.deleteAccount(pw)
+      await call()
       if (email) prefs.set({ onboarded: prefs.get().onboarded.filter((x) => x !== email) })
       toast({ text: 'Your account and all your links are deleted. Take care!', tone: 'ok', ms: 6000 })
       await signOutHere()
-    } catch (e) { setErr(passwordError(e)); setBusy(false) }
+    } catch (e) {
+      setErr(googleOnly ? (e instanceof GoogleUnavailable ? e.message : 'Pick the same Google account you sign in with.') : passwordError(e))
+      setBusy(false)
+    }
+  }
+
+  async function del() {
+    if (!pw) return setErr('Enter your password to confirm.')
+    await destroy(() => api.deleteAccount(pw))
+  }
+
+  async function delWithGoogle() {
+    if (!googleId) return setErr('Google sign-in is switched off on this server. Set a password first (You → Set a password).')
+    setErr(null); setBusy(true)
+    let idToken: string | null = null
+    try { idToken = await googleIdToken(googleId) } catch (e) { setBusy(false); return setErr(e instanceof GoogleUnavailable ? e.message : 'Google sign-in did not work on this phone.') }
+    if (!idToken) return setBusy(false)
+    await destroy(() => api.deleteAccountWithGoogle(idToken))
   }
 
   return (
@@ -163,10 +184,16 @@ export function DeleteAccountScreen() {
           <T size={15} color={C.err} w={500} style={{ flex: 1 }}>Everything in {email || 'your account'} goes: all your links, summaries, notes, tags and shelves. We can't bring it back.</T>
         </View>
         <T size={14} color={C.ink2}>Want a copy first? Export your links from LinkVault on the web (Settings → Export everything).</T>
-        <Field id="l-del" label="Type your password to confirm" error={err ?? undefined}>
-          <PasswordInput labelledBy="l-del" value={pw} onChangeText={(v) => { setPw(v); setErr(null) }} invalid={!!err} onSubmitEditing={del} />
-        </Field>
-        <Button kind="danger" icon="trash" title={busy ? 'Deleting…' : 'Delete my account forever'} busy={busy} disabled={busy} onPress={del} style={{ minHeight: 56 }} />
+        {googleOnly ? <>
+          <T size={14} color={C.ink2}>To confirm it's you, sign in with Google once more. Your account is deleted straight after.</T>
+          {err && <FieldError text={err} />}
+          <GoogleButton title={busy ? 'Deleting…' : 'Confirm with Google and delete'} busy={busy} onPress={delWithGoogle} />
+        </> : <>
+          <Field id="l-del" label="Type your password to confirm" error={err ?? undefined}>
+            <PasswordInput labelledBy="l-del" value={pw} onChangeText={(v) => { setPw(v); setErr(null) }} invalid={!!err} onSubmitEditing={del} />
+          </Field>
+          <Button kind="danger" icon="trash" title={busy ? 'Deleting…' : 'Delete my account forever'} busy={busy} disabled={busy} onPress={del} style={{ minHeight: 56 }} />
+        </>}
       </ScrollView>
     </SafeAreaView>
   )
