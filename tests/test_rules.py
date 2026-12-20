@@ -2,7 +2,7 @@
 import json
 
 from linkvault import rules
-from linkvault.classifier import HeuristicClassifier
+from linkvault.classifier import RulesClassifier
 from linkvault.fetcher import PageContent, extract
 
 
@@ -114,6 +114,6 @@ def test_classifier_wraps_rules_and_extracted_signals():
     p = page_from_html("https://grandmas-kitchen.example/2024/05/masala-dosa", RECIPE)
     assert p.schema_types == ["Recipe"] and "dosa" in [k.lower() for k in p.keywords]
     assert p.headings == ["Crispy Masala Dosa"] and p.lang == "en"
-    r = HeuristicClassifier(domain_prior=lambda s: None).classify(p)
+    r = RulesClassifier(domain_prior=lambda s: None).classify(p)
     assert r.classifier == "rules-v2" and r.suggestions[0] == "Food & Cooking"
     assert r.insight.category == "Food & Cooking" and 1 <= len(r.insight.tags) <= 6

@@ -55,7 +55,6 @@ class PageContent:
     site_name: str | None = None
     image_url: str | None = None
     text: str = ""
-    truncated: bool = False
     fetch_error: str | None = None
     # True when the error is worth retrying later (timeouts, 429, 5xx).
     transient: bool = False
@@ -180,8 +179,7 @@ def fetch_page(url: str) -> PageContent:
         return page
     elif d.content_type in TEXT_TYPES or d.content_type.startswith("text/"):
         text = d.body.decode(d.charset or "utf-8", errors="replace")
-        page = PageContent(url=url, text=text[: settings.max_page_chars],
-                           truncated=len(text) > settings.max_page_chars, extraction="text")
+        page = PageContent(url=url, text=text[: settings.max_page_chars], extraction="text")
     else:
         page = PageContent(url=url, fetch_error=f"unsupported content type: {d.content_type}",
                            extraction="none")
@@ -253,7 +251,6 @@ def extract(url: str, html: str) -> PageContent:
         site_name=getattr(meta, "sitename", None),
         image_url=getattr(meta, "image", None),
         text=text[:limit],
-        truncated=len(text) > limit,
         extraction=extraction if text else ("metadata" if getattr(meta, "title", None) else "none"),
         paywalled=bool(_PAYWALL.search(html)),
         author=getattr(meta, "author", None),
@@ -353,7 +350,7 @@ def extract_pdf(url: str, data: bytes) -> PageContent:
         return PageContent(url=url, fetch_error=f"pdf: {e}", extraction="none")
     if not title and text:
         title = text.splitlines()[0][:200]
-    return PageContent(url=url, title=title, text=text[:limit], truncated=len(text) > limit,
+    return PageContent(url=url, title=title, text=text[:limit],
                        extraction="pdf" if text else "none")
 
 

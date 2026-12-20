@@ -175,7 +175,7 @@ def test_production_config_refuses_unsafe_defaults():
     msg = str(e.value)
     for needle in ("DynamoDB Local", "CORS", "https", "LINKVAULT_QUEUE", "LINKVAULT_MAIL"):
         assert needle in msg
-    Settings(env="production", dynamodb_endpoint=None, classifier="claude",
+    Settings(env="production", dynamodb_endpoint=None,
              cors_origins=("https://app.linkvault.app",), public_url="https://app.linkvault.app",
              queue="sqs", queue_url="https://sqs.us-east-1.amazonaws.com/1/q", mail_provider="ses").validate()
 

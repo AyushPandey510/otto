@@ -5,7 +5,7 @@ import boto3
 
 from linkvault import classifier as clf_mod
 from linkvault import lambda_handlers, pipeline
-from linkvault.classifier import HeuristicClassifier
+from linkvault.classifier import RulesClassifier
 from linkvault.store import get_store
 from linkvault.urls import url_hash
 
@@ -35,7 +35,7 @@ def test_api_and_worker_over_sqs(store, monkeypatch):
     object.__setattr__(pipeline.settings, "queue_url", url)
     monkeypatch.setattr(lambda_handlers, "_api", None)
     monkeypatch.setattr(pipeline, "fetch_page", fake_fetch)
-    monkeypatch.setattr(clf_mod, "_cached", HeuristicClassifier())
+    monkeypatch.setattr(clf_mod, "_cached", RulesClassifier())
     try:
         r = lambda_handlers.api(http_event("POST", "/api/auth/signup",
                                            {"email": "l@example.com", "password": "correct-horse"}), None)
@@ -61,14 +61,3 @@ def test_api_and_worker_over_sqs(store, monkeypatch):
     finally:
         object.__setattr__(pipeline.settings, "queue", "inline")
         object.__setattr__(pipeline.settings, "queue_url", None)
-
-
-def test_secret_loaded_from_secrets_manager(store, monkeypatch):
-    sm = boto3.client("secretsmanager")
-    arn = sm.create_secret(Name="lv/anthropic", SecretString='{"ANTHROPIC_API_KEY": "sk-ant-xyz"}')["ARN"]
-    monkeypatch.setenv("ANTHROPIC_SECRET_ARN", arn)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    lambda_handlers._load_secrets()
-    import os
-    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-xyz"
-    monkeypatch.delenv("ANTHROPIC_API_KEY")

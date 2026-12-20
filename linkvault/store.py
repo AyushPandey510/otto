@@ -1,10 +1,10 @@
 """DynamoDB storage (single-table design).
 
 Two layers, as in the architecture doc:
-- Page is global: one item per canonical URL with fetched metadata and the AI category, tags and
+- Page is global: one item per canonical URL with fetched metadata and the automatic category, tags and
   summary. A link saved by 1,000 users is fetched and summarized once.
 - Link is per user: which user saved which page plus their own category, tags and note. A null
-  category/tags means "use the page's AI suggestion".
+  category/tags means "use the page's automatic category".
 
 Item layout (PK / SK, GSI1PK / GSI1SK):
   User           U#<uid>            PROFILE
@@ -143,8 +143,6 @@ class Page(Model):
     extraction: str | None = None
     paywalled: bool = False
     error: str | None = None
-    input_tokens: int | None = None
-    output_tokens: int | None = None
     suggestions: list = field(default_factory=list)   # likely categories, best first
     reasons: list = field(default_factory=list)       # why the rules chose the category
     reading_minutes: int | None = None

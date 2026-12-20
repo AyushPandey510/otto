@@ -2,11 +2,11 @@ import os
 
 # Must be set before linkvault modules are imported.
 os.environ.update({
-    "LINKVAULT_CLASSIFIER": "heuristic", "LINKVAULT_TABLE": "linkvault-test", "LINKVAULT_QUEUE": "inline",
+    "LINKVAULT_TABLE": "linkvault-test", "LINKVAULT_QUEUE": "inline",
     "AWS_DEFAULT_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "testing", "AWS_SECRET_ACCESS_KEY": "testing",
     "AWS_SESSION_TOKEN": "testing",
 })
-for _v in ("DYNAMODB_ENDPOINT_URL", "ANTHROPIC_SECRET_ARN"):
+for _v in ("DYNAMODB_ENDPOINT_URL",):
     os.environ.pop(_v, None)
 
 import pytest
@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from linkvault.api import create_app
-from linkvault.classifier import HeuristicClassifier
+from linkvault.classifier import RulesClassifier
 from linkvault.fetcher import PageContent
 from linkvault.mailer import LogMailer
 from linkvault.pipeline import SyncQueue
@@ -54,7 +54,7 @@ def store():
 
 def make_client(limits: bool = False):
     FETCHES.clear()
-    app = create_app(queue=SyncQueue(fetcher=fake_fetch, classifier=HeuristicClassifier()),
+    app = create_app(queue=SyncQueue(fetcher=fake_fetch, classifier=RulesClassifier()),
                      limiter=RateLimiter(MemoryBackend(), enabled=limits), mailer=LogMailer())
     return TestClient(app)
 

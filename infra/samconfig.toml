@@ -24,4 +24,4 @@ region = "ap-south-1"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
 resolve_image_repos = true
-parameter_overrides = "Stage=dev ClaudeProvider=none MailProvider=log"
+parameter_overrides = "Stage=dev MailProvider=log"

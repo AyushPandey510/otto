@@ -23,17 +23,6 @@ Parameters:
     Type: String
     Default: ""
     Description: ACM certificate in us-east-1 for DomainName (required when DomainName is set).
-  ClaudeProvider:
-    Type: String
-    Default: bedrock
-    AllowedValues: [bedrock, anthropic, none]
-    Description: >
-      bedrock = Claude in Amazon Bedrock (IAM role, billed to AWS); anthropic = Claude API key from
-      Secrets Manager; none = offline keyword categorizer (dev/staging only, no Claude cost).
-  AnthropicSecretArn:
-    Type: String
-    Default: ""
-    Description: Only for ClaudeProvider=anthropic. Secrets Manager secret holding the Anthropic API key.
   OriginSecret:
     Type: String
     NoEcho: true
@@ -48,24 +37,15 @@ Parameters:
     Type: String
     Default: "LinkVault <no-reply@example.com>"
     Description: Verified SES sender, e.g. "LinkVault <no-reply@example.com>". Unused when MailProvider=log.
-  ClaudeModel:
-    Type: String
-    Default: ""
-    Description: Leave empty for the default (anthropic.claude-sonnet-5-5 on Bedrock, claude-sonnet-5-5 on the Claude API).
   WorkerConcurrency:
     Type: Number
     Default: 10
-    Description: Max parallel worker Lambdas. Caps the Claude request rate and cost.
+    Description: Max parallel worker Lambdas. Caps the fetch rate and cost.
   AlarmEmail:
     Type: String
     Default: ""
 
 Rules:
-  AnthropicNeedsSecret:
-    RuleCondition: !Equals [!Ref ClaudeProvider, anthropic]
-    Assertions:
-      - Assert: !Not [!Equals [!Ref AnthropicSecretArn, ""]]
-        AssertDescription: ClaudeProvider=anthropic needs AnthropicSecretArn.
   ProdNeedsDomain:
     RuleCondition: !Equals [!Ref Stage, prod]
     Assertions:
@@ -73,8 +53,6 @@ Rules:
         AssertDescription: Stage=prod needs DomainName (and CertificateArn). Use Stage=dev to try it without a domain.
       - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
         AssertDescription: Stage=prod needs an ACM certificate in us-east-1 (CertificateArn).
-      - Assert: !Not [!Equals [!Ref ClaudeProvider, none]]
-        AssertDescription: Stage=prod needs Claude (ClaudeProvider=bedrock or anthropic).
       - Assert: !Equals [!Ref MailProvider, ses]
         AssertDescription: Stage=prod needs MailProvider=ses so password-reset emails are sent.
 
@@ -82,9 +60,6 @@ Conditions:
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
   IsProd: !Equals [!Ref Stage, prod]
-  UseBedrock: !Equals [!Ref ClaudeProvider, bedrock]
-  NoClaude: !Equals [!Ref ClaudeProvider, none]
-  HasAnthropicSecret: !Not [!Equals [!Ref AnthropicSecretArn, ""]]
 
 Globals:
   Function:
@@ -105,12 +80,7 @@ Globals:
         LINKVAULT_ORIGIN_SECRET: !Ref OriginSecret
         LINKVAULT_MAIL: !Ref MailProvider
         LINKVAULT_MAIL_FROM: !Ref MailFrom
-        LINKVAULT_CLASSIFIER: !If [NoClaude, heuristic, claude]
-        LINKVAULT_CLAUDE_PROVIDER: !If [NoClaude, bedrock, !Ref ClaudeProvider]
-        LINKVAULT_BEDROCK_REGION: !Ref AWS::Region
-        LINKVAULT_MODEL: !Ref ClaudeModel
         LINKVAULT_STUCK_AFTER_S: "300"
-        ANTHROPIC_SECRET_ARN: !If [HasAnthropicSecret, !Ref AnthropicSecretArn, !Ref AWS::NoValue]
 
 Resources:
   # ------------------------------------------------------------------ data
@@ -209,19 +179,6 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - SQSSendMessagePolicy: { QueueName: !GetAtt JobsQueue.QueueName }
-        - !If
-          - HasAnthropicSecret
-          - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref AnthropicSecretArn }
-          - !Ref AWS::NoValue
-        - !If
-          - UseBedrock
-          # Claude in Amazon Bedrock (bedrock-mantle endpoint); the global endpoint may route
-          # to another region, so the resource is not pinned to this one.
-          - Statement:
-              - Effect: Allow
-                Action: [bedrock-mantle:CreateInference]
-                Resource: "*"
-          - !Ref AWS::NoValue
     Metadata:
       DockerContext: ..
       Dockerfile: infra/lambda.Dockerfile

@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pytest
 
-from linkvault.classifier import ClassifierError, HeuristicClassifier
+from linkvault.classifier import ClassifierError, RulesClassifier
 from linkvault.fetcher import PageContent
 from linkvault.pipeline import Busy, SyncQueue, backoff, process_page, sweep
 from linkvault.store import get_store, utcnow
@@ -27,7 +27,7 @@ class Flaky:
         self.calls += 1
         if self.calls <= self.fails:
             raise ClassifierError("rate_limited", transient=True)
-        return HeuristicClassifier().classify(page)
+        return RulesClassifier().classify(page)
 
 
 def test_transient_classifier_error_retries_with_backoff(client):
@@ -74,7 +74,7 @@ def test_transient_fetch_error_retries_then_classifies_from_url(client):
         assert client.post("/api/links", json={"url": "https://example.org/report"}, headers=hd).json()["status"] == "pending"
         _make_due(key)
         # Last attempt: stop waiting for the site and classify from the URL.
-        assert process_page(key, fetcher=down, classifier=HeuristicClassifier()) == "ready"
+        assert process_page(key, fetcher=down, classifier=RulesClassifier()) == "ready"
     assert get_store().get_page(key).confidence == "low"
 
 
@@ -86,9 +86,9 @@ def test_stuck_job_is_reclaimed_and_busy_job_is_redelivered(client):
     st = get_store()
     st.update_page(KEY, status="processing", claimed_at=utcnow())
     with pytest.raises(Busy):  # a duplicate SQS delivery while another worker runs it
-        process_page(KEY, fetcher=fake_fetch, classifier=HeuristicClassifier())
+        process_page(KEY, fetcher=fake_fetch, classifier=RulesClassifier())
     st.update_page(KEY, status="processing", claimed_at=utcnow() - timedelta(hours=1))
-    sent = SyncQueue(fetcher=fake_fetch, classifier=HeuristicClassifier())
+    sent = SyncQueue(fetcher=fake_fetch, classifier=RulesClassifier())
     assert sweep(sent) == 1
     assert st.get_page(KEY).status == "ready"
 
@@ -98,7 +98,7 @@ def test_sweeper_resends_lost_pending_jobs(client):
     client.app.state.queue.enqueue = lambda key, delay_s=0: None  # SQS send "failed"
     link = client.post("/api/links", json={"url": MS}, headers=hd).json()
     assert link["status"] == "pending"
-    assert sweep(SyncQueue(fetcher=fake_fetch, classifier=HeuristicClassifier())) == 1
+    assert sweep(SyncQueue(fetcher=fake_fetch, classifier=RulesClassifier())) == 1
     assert client.get(f"/api/links/{link['id']}", headers=hd).json()["status"] == "ready"
     assert get_store().queued_pages(utcnow()) == []  # ready pages leave the queue index
 
@@ -115,6 +115,6 @@ def test_failed_page_is_retried_when_saved_again(client):
             raise ClassifierError("refused")
     client.app.state.queue.kwargs["classifier"] = Boom()
     assert client.post("/api/links", json={"url": MS}, headers=hd).json()["status"] == "failed"
-    client.app.state.queue.kwargs["classifier"] = HeuristicClassifier()
+    client.app.state.queue.kwargs["classifier"] = RulesClassifier()
     other = signup(client, "b@example.com")
     assert client.post("/api/links", json={"url": MS}, headers=other).json()["status"] == "ready"

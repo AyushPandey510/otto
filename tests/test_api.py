@@ -79,8 +79,8 @@ def test_classifier_failure_marks_failed_and_reprocess(client):
     link = client.post("/api/links", json={"url": MS}, headers=hd).json()
     link = client.get(f"/api/links/{link['id']}", headers=hd).json()
     assert link["status"] == "failed" and link["error"] == "refused"
-    from linkvault.classifier import HeuristicClassifier
-    client.app.state.queue.kwargs["classifier"] = HeuristicClassifier()
+    from linkvault.classifier import RulesClassifier
+    client.app.state.queue.kwargs["classifier"] = RulesClassifier()
     assert client.post(f"/api/links/{link['id']}/reprocess", headers=hd).json()["status"] == "ready"
 
 

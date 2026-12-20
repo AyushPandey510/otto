@@ -123,7 +123,7 @@ class LinkOut(BaseModel):
     site_name: str | None
     image_url: str | None
     category: str | None
-    ai_category: str | None
+    ai_category: str | None      # the automatic category (name kept for app compatibility)
     # Who decided the category: you (set by hand), rule (your site/keyword rule),
     # learned (matches links you filed before), auto (the categorizer).
     category_source: str = "auto"
@@ -510,7 +510,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
     @app.post("/api/links/{link_id}/reprocess", response_model=LinkOut)
     def reprocess(link_id: int, user: User = Depends(user_dep), queue: JobQueue = Depends(q),
                   limiter: RateLimiter = Depends(rl), st: Store = Depends(db)):
-        limiter.check("save-day", str(user.id), settings.rl_save_user_daily)  # costs a Claude call
+        limiter.check("save-day", str(user.id), settings.rl_save_user_daily)  # re-fetches the page
         link = _own(st, user, link_id)
         if st.requeue_page(link.page_key, ("ready", "failed")):
             queue.enqueue(link.page_key)
@@ -548,7 +548,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         c = st.get_category(user.id, cat_id)
         if c is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "category not found")
-        # Links manually filed here fall back to their AI suggestion.
+        # Links manually filed here fall back to the automatic category.
         for lk in st.iter_links(user.id):
             if lk.category == c.name:
                 st.update_link(user.id, lk.id, {}, remove=("category",))

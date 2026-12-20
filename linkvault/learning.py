@@ -22,7 +22,6 @@ from . import rules
 from .store import Link, Page, Rule, Store
 from .taxonomy import CATEGORIES
 
-RULE_MIN_HITS = 2
 MAX_TOKENS_PER_CATEGORY = 300
 _TOKEN = re.compile(r"[a-z][a-z0-9+#-]{2,}")
 

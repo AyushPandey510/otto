@@ -101,7 +101,7 @@ export default function LinkDetailScreen({ id }: { id: number }) {
           <View style={st.box} accessibilityLabel="Otto's summary">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><OttoHead size={24} /><T head size={16}>Otto's summary</T></View>
             <T size={15} style={{ lineHeight: 23 }}>{l.summary || 'No summary for this one.'}</T>
-            <T size={12} color={C.ink3}>Written by AI, so it can miss things. Open the original for the full story.</T>
+            <T size={12} color={C.ink3}>Taken from the page, so it can miss things. Open the original for the full story.</T>
           </View>
         )}
 

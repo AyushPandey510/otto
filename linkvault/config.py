@@ -41,21 +41,8 @@ class Settings:
     create_table: bool = field(default_factory=lambda: _bool("LINKVAULT_CREATE_TABLE", False))
     public_url: str = field(default_factory=lambda: os.getenv("LINKVAULT_PUBLIC_URL", "http://localhost:5173").rstrip("/"))
 
-    # ---- AI
-    # "claude" calls the Claude API; "heuristic" is an offline keyword classifier for dev/tests;
-    # "auto" uses Claude when credentials look available, otherwise heuristic.
-    classifier: str = field(default_factory=lambda: os.getenv("LINKVAULT_CLASSIFIER", "auto"))
-    # Where Claude runs: "anthropic" (Claude API, key or `ant auth login`) or "bedrock"
-    # (Claude in Amazon Bedrock, signed with the Lambda role's AWS credentials, billed to AWS).
-    claude_provider: str = field(default_factory=lambda: os.getenv("LINKVAULT_CLAUDE_PROVIDER", "anthropic").lower())
-    bedrock_region: str | None = field(default_factory=lambda: os.getenv("LINKVAULT_BEDROCK_REGION")
-                                       or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or None)
-    # Empty = the provider's default (claude-sonnet-5-5 / anthropic.claude-sonnet-5-5).
-    model_override: str = field(default_factory=lambda: os.getenv("LINKVAULT_MODEL", ""))
-    # Bedrock has no server-side `fallbacks`: on a safety refusal we retry once on this model.
-    fallback_model_override: str = field(default_factory=lambda: os.getenv("LINKVAULT_FALLBACK_MODEL", ""))
-    effort: str = field(default_factory=lambda: os.getenv("LINKVAULT_EFFORT", "low"))
-    claude_timeout_s: float = field(default_factory=lambda: _float("LINKVAULT_CLAUDE_TIMEOUT_S", 60))
+    # ---- categorizing
+    # Page text kept for categorizing, tags and summary.
     max_page_chars: int = field(default_factory=lambda: _int("LINKVAULT_MAX_PAGE_CHARS", 24000))
 
     # ---- fetching
@@ -85,7 +72,7 @@ class Settings:
     # A job "processing" for longer than this is assumed crashed and is reclaimed.
     # Must be longer than the worker Lambda timeout.
     stuck_after_s: int = field(default_factory=lambda: _int("LINKVAULT_STUCK_AFTER_S", 300))
-    # Re-process a shared page after this many days (content changes, better models).
+    # Re-process a shared page after this many days (content changes, better rules).
     refresh_after_days: int = field(default_factory=lambda: _int("LINKVAULT_REFRESH_AFTER_DAYS", 30))
 
     # ---- HTTP / security
@@ -113,7 +100,7 @@ class Settings:
     rl_login_email: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_LOGIN_EMAIL", "10/900"))
     rl_signup_ip: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_SIGNUP_IP", "5/3600"))
     rl_save_user: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_SAVE_USER", "60/60"))
-    # Each new page costs one Claude call: this is the per-user AI budget.
+    # Each new page costs a fetch: per-user daily save budget.
     rl_save_user_daily: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_SAVE_USER_DAILY", "500/86400"))
     rl_api_user: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_API_USER", "600/60"))
 
@@ -125,18 +112,6 @@ class Settings:
     smtp_password: str | None = field(default_factory=lambda: os.getenv("SMTP_PASSWORD") or None)
     smtp_starttls: bool = field(default_factory=lambda: _bool("SMTP_STARTTLS", True))
     mail_from: str = field(default_factory=lambda: os.getenv("LINKVAULT_MAIL_FROM", "LinkVault <no-reply@linkvault.app>"))
-
-    @property
-    def model(self) -> str:
-        if self.model_override:
-            return self.model_override
-        return "anthropic.claude-sonnet-5-5" if self.claude_provider == "bedrock" else "claude-sonnet-5-5"
-
-    @property
-    def fallback_model(self) -> str | None:
-        if self.fallback_model_override:
-            return None if self.fallback_model_override == "none" else self.fallback_model_override
-        return "anthropic.claude-sonnet-5" if self.claude_provider == "bedrock" else None
 
     @property
     def is_production(self) -> bool:
@@ -151,12 +126,6 @@ class Settings:
             problems.append("DYNAMODB_ENDPOINT_URL is for DynamoDB Local only")
         if not self.block_private_hosts:
             problems.append("LINKVAULT_BLOCK_PRIVATE_HOSTS must stay on in production")
-        if self.claude_provider not in {"anthropic", "bedrock"}:
-            problems.append("LINKVAULT_CLAUDE_PROVIDER must be anthropic or bedrock")
-        if self.claude_provider == "bedrock" and not self.bedrock_region:
-            problems.append("LINKVAULT_BEDROCK_REGION (or AWS_REGION) is required for Bedrock")
-        if self.classifier == "heuristic":
-            problems.append("LINKVAULT_CLASSIFIER=heuristic is for development only")
         if any(o == "*" or o.startswith("http://") for o in self.cors_origins):
             problems.append("LINKVAULT_CORS_ORIGINS must list your real https origins")
         if not self.public_url.startswith("https://"):

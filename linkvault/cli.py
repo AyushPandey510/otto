@@ -28,8 +28,8 @@ def cmd_classify(urls: list[str]) -> int:
                "fetch_s": round(t1 - t0, 2)}
         try:
             r = clf.classify(page)
-            out.update(r.insight.model_dump(), model=r.classifier, input_tokens=r.input_tokens,
-                       output_tokens=r.output_tokens, classify_s=round(time.perf_counter() - t1, 2))
+            out.update(vars(r.insight), classifier=r.classifier, suggestions=r.suggestions, reasons=r.reasons,
+                       classify_s=round(time.perf_counter() - t1, 2))
         except ClassifierError as e:
             out["error"] = str(e)
             rc = 1

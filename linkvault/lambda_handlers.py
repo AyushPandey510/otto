@@ -8,30 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 
 from .logging_setup import setup_logging
 
 setup_logging()
 log = logging.getLogger("linkvault.lambda")
 
-
-def _load_secrets() -> None:
-    """Read the Anthropic API key from Secrets Manager once per cold start (not from plain env vars)."""
-    arn = os.getenv("ANTHROPIC_SECRET_ARN")
-    if not arn or os.getenv("ANTHROPIC_API_KEY"):
-        return
-    import boto3
-
-    value = boto3.client("secretsmanager").get_secret_value(SecretId=arn)["SecretString"]
-    try:  # either the raw key or {"ANTHROPIC_API_KEY": "..."}
-        value = json.loads(value).get("ANTHROPIC_API_KEY", value)
-    except (ValueError, AttributeError):
-        pass
-    os.environ["ANTHROPIC_API_KEY"] = value.strip()
-
-
-_load_secrets()
 
 _api = None
 

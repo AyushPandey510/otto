@@ -125,7 +125,7 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
         <section className="sumbox" aria-labelledby="sum-h">
           <div className="row"><Otto pose="read" size={40} /><h3 id="sum-h" style={{ fontSize: 16 }}>Otto's summary</h3></div>
           <p>{l.summary || 'No summary for this one.'}</p>
-          <p className="xs muted">Written by AI, so it can miss things. Open the original for the full story.</p>
+          <p className="xs muted">Taken from the page, so it can miss things. Open the original for the full story.</p>
         </section>
       )}
 
