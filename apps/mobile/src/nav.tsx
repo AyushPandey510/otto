@@ -10,6 +10,7 @@ export type Route =
   | { name: 'password' }
   | { name: 'sessions' }
   | { name: 'delete' }
+  | { name: 'rules' }
 
 export interface Nav {
   tab: Tab

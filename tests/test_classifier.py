@@ -73,3 +73,69 @@ def test_prompt_marks_missing_text():
 
 def test_normalize_tags():
     assert normalize_tags([" Rust ", "rust", "#WebDev", "", "Food & Cooking"], "Food & Cooking") == ["rust", "webdev"]
+
+
+# ---------------------------------------------------------------- Claude in Amazon Bedrock
+
+def make_bedrock(handler, fallback="anthropic.claude-sonnet-5"):
+    client = anthropic.AnthropicBedrockMantle(
+        aws_region="ap-south-1", aws_access_key="AKIATEST", aws_secret_key="secret", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)))
+    return ClaudeClassifier(model="anthropic.claude-sonnet-5-5", effort="low", client=client,
+                            provider="bedrock", fallback_model=fallback)
+
+
+def test_bedrock_request_is_signed_and_has_no_server_fallbacks():
+    seen = {}
+
+    def handler(req):
+        seen.update(url=str(req.url), auth=req.headers.get("authorization", ""),
+                    beta=req.headers.get("anthropic-beta", ""), body=json.loads(req.content))
+        return reply(GOOD)
+
+    r = make_bedrock(handler).classify(PAGE)
+    assert seen["url"] == "https://bedrock-mantle.ap-south-1.api.aws/anthropic/v1/messages"
+    assert seen["auth"].startswith("AWS4-HMAC-SHA256") and "bedrock-mantle" in seen["auth"]
+    body = seen["body"]
+    assert body["model"] == "anthropic.claude-sonnet-5-5"
+    assert body["output_config"]["effort"] == "low" and body["output_config"]["format"]["type"] == "json_schema"
+    assert "fallbacks" not in body and "server-side-fallback" not in seen["beta"]
+    assert r.insight.category == "Technology & Engineering"
+
+
+def test_bedrock_refusal_retried_on_fallback_model():
+    models = []
+
+    def handler(req):
+        models.append(json.loads(req.content)["model"])
+        return reply(GOOD, stop="refusal" if len(models) == 1 else "end_turn")
+
+    r = make_bedrock(handler).classify(PAGE)
+    assert models == ["anthropic.claude-sonnet-5-5", "anthropic.claude-sonnet-5"]
+    assert r.insight.summary.startswith("The paper")
+
+
+def test_bedrock_refusal_on_both_models_is_permanent():
+    with pytest.raises(ClassifierError) as e:
+        make_bedrock(lambda req: reply(GOOD, stop="refusal")).classify(PAGE)
+    assert str(e.value) == "refused" and not e.value.transient
+
+
+@pytest.mark.parametrize("status,transient", [(403, True), (429, True), (503, True), (400, False)])
+def test_bedrock_errors_mapped(status, transient):
+    def handler(req):
+        return httpx2.Response(status, json={"type": "error", "error": {"type": "x", "message": "boom"}})
+    with pytest.raises(ClassifierError) as e:
+        make_bedrock(handler).classify(PAGE)
+    assert e.value.transient is transient
+
+
+def test_bedrock_model_defaults():
+    from linkvault import config
+
+    from .helpers import override
+    with override(claude_provider="bedrock", model_override="", fallback_model_override=""):
+        assert config.settings.model == "anthropic.claude-sonnet-5-5"
+        assert config.settings.fallback_model == "anthropic.claude-sonnet-5"
+    with override(claude_provider="anthropic", model_override="", fallback_model_override=""):
+        assert config.settings.model == "claude-sonnet-5-5" and config.settings.fallback_model is None

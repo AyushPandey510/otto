@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
@@ -63,6 +63,20 @@ class PageContent:
     # html, pdf, text, rendered, jsonld, oembed, metadata, none
     extraction: str = "none"
     paywalled: bool = False
+    # Extra signals for the categorizer (all optional, best effort).
+    keywords: list[str] = field(default_factory=list)      # meta keywords, article:tag, JSON-LD keywords, topics
+    sections: list[str] = field(default_factory=list)      # article:section, breadcrumbs, site categories
+    schema_types: list[str] = field(default_factory=list)  # JSON-LD @type values, e.g. Recipe, Product
+    og_type: str | None = None
+    headings: list[str] = field(default_factory=list)      # h1-h3
+    lang: str | None = None
+    author: str | None = None
+    published: str | None = None                            # ISO date string as the page gives it
+    scholarly: bool = False                                 # citation_* meta tags (Google Scholar)
+
+    @property
+    def word_count(self) -> int:
+        return len(self.text.split())
 
 
 class FetchError(Exception):
@@ -151,7 +165,9 @@ def fetch_page(url: str) -> PageContent:
         d = download(url, deadline=deadline)
     except FetchError as e:
         page = PageContent(url=url, fetch_error=str(e), transient=e.transient, status_code=e.status)
-        return _enrich_thin(page, deadline)
+        page = _enrich_thin(page, deadline)
+        _site_extras(page, deadline)
+        return page
 
     if d.content_type in PDF_TYPES or (not d.content_type and d.body[:5] == b"%PDF-"):
         page = extract_pdf(url, d.body)
@@ -159,7 +175,9 @@ def fetch_page(url: str) -> PageContent:
         html = d.body.decode(d.charset, errors="replace") if d.charset else decode_file(d.body)
         page = extract(url, html)
         page.final_url = d.final_url
-        return _enrich_thin(page, deadline, was_html=True)
+        page = _enrich_thin(page, deadline, was_html=True)
+        _site_extras(page, deadline)
+        return page
     elif d.content_type in TEXT_TYPES or d.content_type.startswith("text/"):
         text = d.body.decode(d.charset or "utf-8", errors="replace")
         page = PageContent(url=url, text=text[: settings.max_page_chars],
@@ -221,14 +239,14 @@ def extract(url: str, html: str) -> PageContent:
     meta = trafilatura.extract_metadata(html)
     text = trafilatura.extract(html, include_comments=False, include_tables=False) or ""
     extraction = "html"
+    ld = list(_jsonld_objects(html))
     if len(text) < settings.thin_text_chars:
         # Many JS-rendered news/blog pages still ship the article in JSON-LD.
-        body = max((o.get("articleBody") for o in _jsonld_objects(html)
-                    if isinstance(o.get("articleBody"), str)), key=len, default="")
+        body = max((o.get("articleBody") for o in ld if isinstance(o.get("articleBody"), str)), key=len, default="")
         if len(body) > len(text):
             text, extraction = body, "jsonld"
     limit = settings.max_page_chars
-    return PageContent(
+    page = PageContent(
         url=url,
         title=getattr(meta, "title", None),
         description=getattr(meta, "description", None),
@@ -238,7 +256,80 @@ def extract(url: str, html: str) -> PageContent:
         truncated=len(text) > limit,
         extraction=extraction if text else ("metadata" if getattr(meta, "title", None) else "none"),
         paywalled=bool(_PAYWALL.search(html)),
+        author=getattr(meta, "author", None),
+        published=getattr(meta, "date", None),
+        lang=getattr(meta, "language", None),
     )
+    _add_signals(page, html, ld, meta)
+    return page
+
+
+def _clean_list(values, limit: int, max_len: int = 60) -> list[str]:
+    out: list[str] = []
+    for v in values:
+        if not isinstance(v, str):
+            continue
+        v = re.sub(r"\s+", " ", v).strip(" |>/-\u203a\u00bb")
+        if v and len(v) <= max_len and v.lower() not in (o.lower() for o in out):
+            out.append(v)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _split_keywords(v) -> list[str]:
+    if isinstance(v, list):
+        return [x for item in v for x in _split_keywords(item)]
+    if isinstance(v, str):
+        return [k for k in re.split(r"[,;|]", v) if k.strip()]
+    return []
+
+
+def _add_signals(page: PageContent, html: str, ld: list[dict], meta) -> None:
+    """Keywords, sections, schema.org types, og:type and headings. Never raises."""
+    keywords: list[str] = list(getattr(meta, "tags", None) or [])
+    sections: list[str] = list(getattr(meta, "categories", None) or [])
+    types: list[str] = []
+    for o in ld:
+        t = o.get("@type")
+        types += [t] if isinstance(t, str) else [x for x in t if isinstance(x, str)] if isinstance(t, list) else []
+        keywords += _split_keywords(o.get("keywords"))
+        sections += _split_keywords(o.get("articleSection")) + _split_keywords(o.get("genre"))
+        if o.get("@type") == "BreadcrumbList" and isinstance(o.get("itemListElement"), list):
+            for el in o["itemListElement"]:
+                if not isinstance(el, dict):
+                    continue
+                item = el.get("item")
+                name = el.get("name") or (item.get("name") if isinstance(item, dict) else None)
+                if isinstance(name, str):
+                    sections.append(name)
+    try:
+        import lxml.html
+
+        doc = lxml.html.fromstring(html[:2_000_000])
+        for m in doc.iter("meta"):
+            key = (m.get("name") or m.get("property") or "").lower()
+            val = m.get("content") or ""
+            if key in ("keywords", "news_keywords", "article:tag", "video:tag", "book:tag"):
+                keywords += _split_keywords(val)
+            elif key in ("article:section", "section", "category"):
+                sections.append(val)
+            elif key == "og:type" and val:
+                page.og_type = val.strip().lower()[:40]
+            elif key.startswith("citation_"):
+                page.scholarly = True
+            elif key in ("author", "article:author") and not page.author and val and "://" not in val:
+                page.author = val.strip()[:120]
+            elif key == "article:published_time" and not page.published:
+                page.published = val.strip()[:40]
+        page.headings = _clean_list((h.text_content() for h in doc.iter("h1", "h2", "h3")), 15, 140)
+        if not page.lang:
+            page.lang = (doc.get("lang") or "").split("-")[0].lower() or None
+    except Exception as e:  # noqa: BLE001 - signals are optional
+        log.debug("signal extraction failed: %s", e)
+    page.keywords = _clean_list(keywords, 25, 40)
+    page.sections = [s for s in _clean_list(sections, 10, 60) if s.lower() not in {"home", "homepage", "index"}]
+    page.schema_types = _clean_list(types, 10, 60)
 
 
 def extract_pdf(url: str, data: bytes) -> PageContent:
@@ -312,3 +403,83 @@ def _apply_oembed(page: PageContent) -> None:
     # The page itself failed but oEmbed answered: good enough, not worth retrying.
     if page.fetch_error:
         page.transient = False
+
+
+# ---------------------------------------------------------------- site extras
+# Cheap public JSON endpoints that say more about a page than its HTML does. Best effort: any
+# failure leaves the page as it was. All requests go through `download` (SSRF guard, size caps).
+
+_GITHUB_REPO = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/|$)")
+_GITHUB_RESERVED = {"orgs", "settings", "marketplace", "topics", "collections", "trending", "features",
+                    "sponsors", "about", "pricing", "login", "join", "explore", "notifications", "search"}
+_REDDIT_SUB = re.compile(r"^/r/([A-Za-z0-9_]{2,30})(?:/|$)")
+
+
+def _json(url: str, deadline: float) -> dict | list | None:
+    if time.monotonic() > deadline:
+        return None
+    try:
+        d = download(url, deadline=min(deadline, time.monotonic() + 6))
+        return json.loads(d.body)
+    except (FetchError, ValueError) as e:
+        log.info("site extra failed for %s: %s", url, e)
+        return None
+
+
+def _site_extras(page: PageContent, deadline: float) -> None:
+    parts = urlsplit(page.final_url or page.url)
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    try:
+        if host == "github.com":
+            _github(page, parts.path, deadline)
+        elif host in ("reddit.com", "old.reddit.com", "np.reddit.com"):
+            _reddit(page, parts.path, deadline)
+    except Exception as e:  # noqa: BLE001 - extras must never break a fetch
+        log.info("site extras crashed for %s: %s", page.url, e)
+
+
+def _github(page: PageContent, path: str, deadline: float) -> None:
+    m = _GITHUB_REPO.match(path)
+    if not m or m.group(1).lower() in _GITHUB_RESERVED:
+        return
+    data = _json(f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}", deadline)
+    if not isinstance(data, dict) or "full_name" not in data:
+        return
+    topics = [t for t in data.get("topics") or [] if isinstance(t, str)]
+    lang = data.get("language")
+    page.keywords = _clean_list(topics + ([lang] if isinstance(lang, str) else []) + page.keywords, 25, 40)
+    if "SoftwareSourceCode" not in page.schema_types:
+        page.schema_types.append("SoftwareSourceCode")
+    desc = data.get("description")
+    if isinstance(desc, str) and desc.strip():
+        page.description = page.description or desc.strip()
+        if _is_thin(page):
+            page.text = (desc.strip() + "\n" + page.text).strip()
+    page.title = page.title or data["full_name"]
+    page.site_name = page.site_name or "GitHub"
+    if page.fetch_error:
+        page.fetch_error, page.transient, page.extraction = None, False, "api"
+
+
+def _reddit(page: PageContent, path: str, deadline: float) -> None:
+    m = _REDDIT_SUB.match(path)
+    if not m:
+        return
+    sub = m.group(1)
+    page.sections = _clean_list([f"r/{sub}"] + page.sections, 10, 60)
+    page.keywords = _clean_list([sub.lower()] + page.keywords, 25, 40)
+    if not _is_thin(page) or "/comments/" not in path:
+        return
+    data = _json(f"https://www.reddit.com{path.rstrip('/')}.json?limit=1&raw_json=1", deadline)
+    try:
+        post = data[0]["data"]["children"][0]["data"]  # type: ignore[index]
+    except (TypeError, KeyError, IndexError):
+        return
+    page.title = page.title or post.get("title")
+    body = "\n".join(x for x in (post.get("title"), post.get("selftext")) if isinstance(x, str) and x)
+    if len(body) > len(page.text):
+        page.text = body[: settings.max_page_chars]
+        page.extraction = "api"
+    page.site_name = page.site_name or "Reddit"
+    if page.fetch_error and page.text:
+        page.fetch_error, page.transient = None, False

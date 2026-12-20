@@ -8,9 +8,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -39,6 +38,10 @@ class ClassifyResult:
     classifier: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Other likely categories, best first (the apps offer them as one-tap fixes).
+    suggestions: list[str] = field(default_factory=list)
+    # Why the rules picked this category (shown on "why this shelf?").
+    reasons: list[str] = field(default_factory=list)
 
 
 class ClassifierError(RuntimeError):
@@ -93,34 +96,60 @@ def build_user_message(page: PageContent) -> str:
 
 
 class ClaudeClassifier:
-    def __init__(self, model: str | None = None, effort: str | None = None, client=None):
+    """One structured-output call per page, on the Claude API or Claude in Amazon Bedrock.
+
+    Claude API: server-side `fallbacks` retries a safety decline on another model in the same call.
+    Bedrock (bedrock-mantle) has no `fallbacks`, so a refusal is retried here once on `fallback_model`.
+    """
+
+    def __init__(self, model: str | None = None, effort: str | None = None, client=None,
+                 provider: str | None = None, fallback_model: str | None = None):
         import anthropic  # imported lazily so the heuristic path has no SDK requirement
 
         self._anthropic = anthropic
-        # API key, or the `ant auth login` profile. The SDK retries 429/5xx itself (max_retries);
-        # anything still failing is retried later by the worker with backoff.
-        self.client = client or anthropic.Anthropic(timeout=settings.claude_timeout_s, max_retries=2)
+        self.provider = provider or settings.claude_provider
+        if client is None:
+            # The SDK retries 429/5xx itself (max_retries); anything still failing is retried
+            # later by the worker with backoff.
+            if self.provider == "bedrock":
+                # Signs requests with the default AWS credential chain (the Lambda's role).
+                client = anthropic.AnthropicBedrockMantle(aws_region=settings.bedrock_region,
+                                                          timeout=settings.claude_timeout_s, max_retries=2)
+            else:  # API key, or the `ant auth login` profile
+                client = anthropic.Anthropic(timeout=settings.claude_timeout_s, max_retries=2)
+        self.client = client
         self.model = model or settings.model
         self.effort = effort or settings.effort
+        self.fallback_model = fallback_model if fallback_model is not None else settings.fallback_model
+
+    def _call(self, model: str, page: PageContent):
+        common = dict(
+            model=model,
+            max_tokens=4000,
+            output_config={"effort": self.effort},
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": build_user_message(page)}],
+            output_format=LinkInsight,
+        )
+        if self.provider == "bedrock":
+            return self.client.messages.parse(**common)
+        return self.client.beta.messages.parse(
+            **common,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
 
     def classify(self, page: PageContent) -> ClassifyResult:
         a = self._anthropic
         try:
-            resp = self.client.beta.messages.parse(
-                model=self.model,
-                max_tokens=4000,
-                output_config={"effort": self.effort},
-                # On a safety decline the API retries on a fallback model inside the same call.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": build_user_message(page)}],
-                output_format=LinkInsight,
-            )
+            resp = self._call(self.model, page)
+            if resp.stop_reason == "refusal" and self.provider == "bedrock" and self.fallback_model:
+                log.info("refusal on %s, retrying on %s", self.model, self.fallback_model)
+                resp = self._call(self.fallback_model, page)
         except a.RateLimitError as e:
             raise ClassifierError("rate_limited", transient=True) from e
         except (a.AuthenticationError, a.PermissionDeniedError) as e:
-            log.error("Claude credentials rejected: %s", e)
+            log.error("Claude credentials rejected (%s): %s", self.provider, e)
             raise ClassifierError(f"api_{e.status_code}: credentials rejected", transient=True) from e
         except a.APIStatusError as e:
             transient = e.status_code >= 500 or e.status_code in (408, 409)
@@ -151,55 +180,43 @@ def normalize_tags(tags: list[str], category: str | None = None) -> list[str]:
     return out[:8]
 
 
-# ---------------------------------------------------------------- heuristic (offline)
-
-_KEYWORDS: dict[str, list[str]] = {
-    "Technology & Engineering": ["software", "code", "programming", "api", "cloud", "github", "python",
-                                 "javascript", "kubernetes", "microservice", "developer", "database", "ai"],
-    "Science & Research": ["arxiv", "research", "study", "paper", "physics", "biology", "nasa", "science"],
-    "Business & Career": ["startup", "founder", "business", "marketing", "career", "management", "productivity"],
-    "Finance & Money": ["finance", "invest", "stock", "bank", "interest", "money", "crypto", "tax"],
-    "News & Current Affairs": ["news", "election", "breaking", "politics", "government"],
-    "Health & Fitness": ["health", "sleep", "fitness", "nutrition", "workout", "medical", "nhs"],
-    "Food & Cooking": ["recipe", "cook", "bake", "food", "restaurant", "pancake", "kitchen"],
-    "Travel & Places": ["travel", "trip", "hotel", "flight", "guide", "itinerary", "wikivoyage"],
-    "Shopping & Products": ["buy", "price", "shop", "product", "review", "deal", "amazon"],
-    "Learning & Reference": ["wikipedia", "tutorial", "course", "learn", "how to"],
-    "Entertainment & Culture": ["youtube", "music", "movie", "film", "game", "book", "netflix", "spotify"],
-    "Lifestyle & Home": ["home", "garden", "parenting", "fashion", "diy", "family"],
-}
-_TYPE_HINTS = [("github.com", "code_repository"), ("youtube.com", "video"), ("vimeo.com", "video"),
-               ("arxiv.org", "research_paper"), ("wikipedia.org", "reference_entry"),
-               ("reddit.com", "discussion_thread"), ("stackoverflow.com", "discussion_thread"),
-               ("/docs", "documentation"), ("recipe", "recipe")]
-_STOP = set("the a an and or of to in for on with is are was by from at this that how what why your you".split())
-
+# ---------------------------------------------------------------- rules (offline, no AI)
 
 class HeuristicClassifier:
-    """Keyword matcher. Good enough for local dev and tests; not for production."""
+    """Rule-based categorizer (rules.py): known sites, crowd votes, page types, URL words and
+    weighted keywords; tags and summary are extracted from the page. No network, no cost."""
+
+    name = "rules-v2"
+
+    def __init__(self, domain_prior=None):
+        self.domain_prior = domain_prior
 
     def classify(self, page: PageContent) -> ClassifyResult:
-        url = (page.final_url or page.url).lower()
-        blob = " ".join(filter(None, [url, page.title, page.description, page.text[:4000]])).lower()
-        scores = {c: sum(blob.count(k) for k in kws) for c, kws in _KEYWORDS.items()}
-        category, best = max(scores.items(), key=lambda kv: kv[1])
-        if best == 0:
-            category = "Learning & Reference"
-        ctype = next((t for hint, t in _TYPE_HINTS if hint in url), "article")
-        words = re.findall(r"[a-z][a-z0-9+-]{2,}", (page.title or urlsplit(url).path).lower())
-        tags = list(dict.fromkeys(w for w in words if w not in _STOP))[:5] or [urlsplit(url).hostname or "link"]
-        title = page.title or urlsplit(url).hostname or url
-        first = (page.description or (page.text.split(". ")[0] if page.text else "")).strip()
-        summary = f"{title}." + (f" {first[:240].rstrip('.')}." if first else " Saved link; no page text was available.")
-        conf = "medium" if best >= 3 and page.text else "low"
+        from . import rules
+
+        prior = self.domain_prior
+        if prior is None:
+            prior = _store_domain_prior
+        v = rules.categorize(page, domain_prior=prior)
+        tags = rules.extract_tags(page, v.category) or [rules.site_key(rules.host_of(page.final_url or page.url))]
+        summary = rules.extract_summary(page, v.content_type)
         return ClassifyResult(
-            insight=LinkInsight(category=category, content_type=ctype, tags=tags, summary=summary, confidence=conf),
-            classifier="heuristic",
+            insight=LinkInsight(category=v.category, content_type=v.content_type, tags=tags[:6],
+                                summary=summary, confidence=v.confidence),
+            classifier=self.name, suggestions=v.suggestions, reasons=v.reasons,
         )
 
 
+def _store_domain_prior(site: str) -> dict[str, int] | None:
+    from .store import get_store
+
+    return get_store().get_domain_votes(site)
+
+
 def _claude_credentials_available() -> bool:
-    """API key, auth token, a named profile, or a profile saved by `ant auth login`."""
+    """Bedrock (AWS credentials), or an API key, auth token, named profile or `ant auth login` profile."""
+    if settings.claude_provider == "bedrock":
+        return True
     if any(os.getenv(v) for v in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
                                   "ANTHROPIC_FEDERATION_RULE_ID")):
         return True

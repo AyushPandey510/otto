@@ -87,6 +87,8 @@ def process_page(page_key: str, *, fetcher: Fetcher = fetch_page, classifier: Cl
         page_key, status="ready", error=None, next_attempt_at=None, claimed_at=None, processed_at=utcnow(),
         category=i.category, content_type=i.content_type, tags=i.tags, summary=i.summary, confidence=i.confidence,
         classifier=result.classifier, input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        suggestions=(result.suggestions or [i.category])[:3], reasons=result.reasons[:8] or None,
+        reading_minutes=max(1, round(content.word_count / 230)) if content.word_count >= 50 else None,
         **_meta(content))
     return "ready"
 
@@ -103,7 +105,7 @@ def _retry(page_key: str, attempts: int, error: str, content: PageContent, queue
 
 def _meta(c: PageContent) -> dict:
     out = {"fetch_error": c.fetch_error, "extraction": c.extraction, "paywalled": c.paywalled}
-    for f in ("final_url", "title", "site_name", "description", "image_url"):
+    for f in ("final_url", "title", "site_name", "description", "image_url", "author", "published", "lang"):
         v = getattr(c, f)
         if v:
             out[f] = v[:2000]

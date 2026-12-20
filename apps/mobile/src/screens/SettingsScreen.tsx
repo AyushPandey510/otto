@@ -60,6 +60,7 @@ export default function SettingsScreen() {
           <Row icon="share" label="Share menu" sub={Platform.OS === 'ios' ? 'Share → LinkVault in Safari and any app' : 'Share → LinkVault in Chrome and any app'} right={<T w={600} size={13} color={C.ok}>On</T>} />
           <Row icon="plus" label="Save a link" sub="Paste a link from your clipboard" onPress={() => nav.openSave()} />
           <Row icon="down" label="Import links" sub="Paste a list of links" onPress={() => nav.push({ name: 'import' })} />
+          <Row icon="sliders" label="Filing rules" sub="Send a site or a word to the shelf you want" onPress={() => nav.push({ name: 'rules' })} />
         </Group>
         <Group title="Feel">
           <Row icon="sun" label="Calm mode" sub="Hides Otto and stops animations" right={sw(p.calm, (v) => prefs.set({ calm: v }), 'Calm mode')} />

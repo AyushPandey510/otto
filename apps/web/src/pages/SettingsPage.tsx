@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link as RLink } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Link } from '@linkvault/api-client'
 import { api } from '../api'
@@ -44,6 +45,14 @@ export default function SettingsPage() {
             <Bookmarklet />
           </div>
           <div><b>Phone</b><p className="small muted">Open LinkVault in Chrome on Android and choose <b>Add to Home screen</b>. LinkVault then shows up in the Share menu of every app.</p></div>
+        </section>
+
+        <section className="card row wrap" style={{ padding: 24, gap: 16 }} aria-labelledby="s-rules">
+          <div className="grow" style={{ minWidth: 240 }}>
+            <h2 id="s-rules" style={{ fontSize: 20 }}>Filing rules</h2>
+            <p className="small muted">Send links from a site, or about a word, to the shelf you want. Otto also learns these when you move links.</p>
+          </div>
+          <RLink className="btn" to="/settings/rules"><Icon name="sliders" size={18} />Manage filing rules</RLink>
         </section>
 
         <ImportExport />

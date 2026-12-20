@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router-dom'
 import { isProcessing, type Link } from '@linkvault/api-client'
 import { shelfLook } from '../lib/cats'
 import { ageMs, siteOf, timeAgo, typeLabel } from '../lib/format'
+import { needsCheck, readTime } from '../lib/filing'
 import { prefs } from '../lib/store'
+import { ShelfQuestion } from './FileLink'
 import { useLinkMutations } from '../hooks'
 import { Icon } from './Icon'
 import { Favicon, ShelfChip, ShelfIcon, Thumb } from './ui'
@@ -13,8 +15,7 @@ export function useOpenLink() {
   return (id: number) => { const n = new URLSearchParams(sp); n.set('link', String(id)); setSp(n) }
 }
 
-export const needsCheck = (l: Link, confirmed: number[]) =>
-  l.status === 'ready' && l.confidence === 'low' && !confirmed.includes(l.id)
+export { needsCheck } from '../lib/filing'
 
 const STEPS = ['Opening the page', 'Reading it', 'Picking a shelf', 'Writing a short summary']
 function useTick(active: boolean) {
@@ -43,6 +44,7 @@ function Meta({ l }: { l: Link }) {
       <span className="clamp2" style={{ WebkitLineClamp: 1 }}>{siteOf(l)}</span>
       <span aria-hidden>·</span>
       <span style={{ whiteSpace: 'nowrap' }}>{timeAgo(l.created_at)}</span>
+      {readTime(l) && <><span aria-hidden>·</span><span style={{ whiteSpace: 'nowrap' }}>{readTime(l)}</span></>}
       {!l.is_read && <><span className="unread" style={{ marginLeft: 'auto' }} /><span className="sr">Not opened yet</span></>}
     </div>
   )
@@ -92,6 +94,7 @@ export function LinkCard({ l }: { l: Link }) {
         </div>
         <h3 className="clamp2">{title}</h3>
         {l.summary && <p className="sum clamp3">{l.summary}</p>}
+        {needsCheck(l, confirmed) && <ShelfQuestion l={l} compact />}
         <Meta l={l} />
       </div>
     </article>
@@ -112,6 +115,7 @@ export function LinkRow({ l }: { l: Link }) {
         <div className="row xs muted" style={{ gap: 6 }}>
           <span className="clamp2" style={{ WebkitLineClamp: 1 }}>{siteOf(l)}</span><span aria-hidden>·</span>
           <span style={{ whiteSpace: 'nowrap' }}>{proc ? 'Otto is reading it…' : l.status === 'failed' ? "Couldn't read the page" : timeAgo(l.created_at)}</span>
+          {!proc && readTime(l) && <><span aria-hidden>·</span><span style={{ whiteSpace: 'nowrap' }}>{readTime(l)}</span></>}
         </div>
       </div>
       {!proc && l.status !== 'failed' && <span className="hide-xs"><ShelfChip name={l.category} /></span>}

@@ -45,7 +45,15 @@ class Settings:
     # "claude" calls the Claude API; "heuristic" is an offline keyword classifier for dev/tests;
     # "auto" uses Claude when credentials look available, otherwise heuristic.
     classifier: str = field(default_factory=lambda: os.getenv("LINKVAULT_CLASSIFIER", "auto"))
-    model: str = field(default_factory=lambda: os.getenv("LINKVAULT_MODEL", "claude-sonnet-5-5"))
+    # Where Claude runs: "anthropic" (Claude API, key or `ant auth login`) or "bedrock"
+    # (Claude in Amazon Bedrock, signed with the Lambda role's AWS credentials, billed to AWS).
+    claude_provider: str = field(default_factory=lambda: os.getenv("LINKVAULT_CLAUDE_PROVIDER", "anthropic").lower())
+    bedrock_region: str | None = field(default_factory=lambda: os.getenv("LINKVAULT_BEDROCK_REGION")
+                                       or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or None)
+    # Empty = the provider's default (claude-sonnet-5-5 / anthropic.claude-sonnet-5-5).
+    model_override: str = field(default_factory=lambda: os.getenv("LINKVAULT_MODEL", ""))
+    # Bedrock has no server-side `fallbacks`: on a safety refusal we retry once on this model.
+    fallback_model_override: str = field(default_factory=lambda: os.getenv("LINKVAULT_FALLBACK_MODEL", ""))
     effort: str = field(default_factory=lambda: os.getenv("LINKVAULT_EFFORT", "low"))
     claude_timeout_s: float = field(default_factory=lambda: _float("LINKVAULT_CLAUDE_TIMEOUT_S", 60))
     max_page_chars: int = field(default_factory=lambda: _int("LINKVAULT_MAX_PAGE_CHARS", 24000))
@@ -119,6 +127,18 @@ class Settings:
     mail_from: str = field(default_factory=lambda: os.getenv("LINKVAULT_MAIL_FROM", "LinkVault <no-reply@linkvault.app>"))
 
     @property
+    def model(self) -> str:
+        if self.model_override:
+            return self.model_override
+        return "anthropic.claude-sonnet-5-5" if self.claude_provider == "bedrock" else "claude-sonnet-5-5"
+
+    @property
+    def fallback_model(self) -> str | None:
+        if self.fallback_model_override:
+            return None if self.fallback_model_override == "none" else self.fallback_model_override
+        return "anthropic.claude-sonnet-5" if self.claude_provider == "bedrock" else None
+
+    @property
     def is_production(self) -> bool:
         return self.env in {"prod", "production"}
 
@@ -131,6 +151,10 @@ class Settings:
             problems.append("DYNAMODB_ENDPOINT_URL is for DynamoDB Local only")
         if not self.block_private_hosts:
             problems.append("LINKVAULT_BLOCK_PRIVATE_HOSTS must stay on in production")
+        if self.claude_provider not in {"anthropic", "bedrock"}:
+            problems.append("LINKVAULT_CLAUDE_PROVIDER must be anthropic or bedrock")
+        if self.claude_provider == "bedrock" and not self.bedrock_region:
+            problems.append("LINKVAULT_BEDROCK_REGION (or AWS_REGION) is required for Bedrock")
         if self.classifier == "heuristic":
             problems.append("LINKVAULT_CLASSIFIER=heuristic is for development only")
         if any(o == "*" or o.startswith("http://") for o in self.cors_origins):

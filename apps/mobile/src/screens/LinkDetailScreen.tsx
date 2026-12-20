@@ -6,6 +6,8 @@ import * as Clipboard from 'expo-clipboard'
 import { ApiError, isProcessing, type LinkUpdate } from '@linkvault/api-client'
 import { Icon, type IconName } from '../components/Icon'
 import { ProcessingSteps, needsCheck } from '../components/LinkRow'
+import { ShelfQuestion, WhyBox, useFileLink } from '../components/FileLink'
+import { readTime } from '../lib/filing'
 import { Otto, OttoHead } from '../components/Otto'
 import { ShelfPicker } from '../components/Sheet'
 import { useToast } from '../components/Toast'
@@ -33,6 +35,8 @@ export default function LinkDetailScreen({ id }: { id: number }) {
   const [note, setNote] = useState('')
   const [tag, setTag] = useState('')
   const [imgOk, setImgOk] = useState(true)
+  const [why, setWhy] = useState(false)
+  const file = useFileLink()
   const l = q.data
   useEffect(() => setNote(l?.note ?? ''), [l?.id, l?.note])
 
@@ -81,9 +85,10 @@ export default function LinkDetailScreen({ id }: { id: number }) {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Favicon url={l.url} size={18} />
-          <T size={13} color={C.ink3} style={{ flex: 1 }} numberOfLines={1}>{siteOf(l)}{typeLabel(l.content_type) ? ` · ${typeLabel(l.content_type)}` : ''} · Saved {timeAgo(l.created_at)}</T>
+          <T size={13} color={C.ink3} style={{ flex: 1 }} numberOfLines={1}>{siteOf(l)}{typeLabel(l.content_type) ? ` · ${typeLabel(l.content_type)}` : ''}{readTime(l) ? ` · ${readTime(l)}` : ''} · Saved {timeAgo(l.created_at)}</T>
         </View>
         <T head size={24} accessibilityRole="header">{l.title || l.url}</T>
+        {l.author ? <T size={13} color={C.ink2} style={{ marginTop: -8 }}>by {l.author}</T> : null}
         <Button kind="primary" icon="ext" title="Open original" onPress={open} />
 
         {proc ? (
@@ -101,16 +106,22 @@ export default function LinkDetailScreen({ id }: { id: number }) {
         )}
 
         {needsCheck(l, p.confirmed) && (
-          <Banner tone="warn" action={<View style={{ flexDirection: 'row', gap: 8 }}>
-            <Button small title="Yes, keep it" onPress={() => prefs.set((v) => ({ confirmed: [...v.confirmed, l.id] }))} />
-            <Button small kind="quiet" title="Move it" onPress={() => setPicker(true)} />
-          </View>}>Otto wasn't sure about this one. Is {look.name} the right shelf?</Banner>
+          <Banner tone="warn" action={<ShelfQuestion l={l} />}>Otto wasn't sure about this one. Tap the right shelf and Otto learns for next time.</Banner>
         )}
 
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
-          <T w={700} size={14}>Shelf</T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <T w={700} size={14}>Shelf</T>
+            {!proc && l.status !== 'failed' && (
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: why }} onPress={() => setWhy(!why)} hitSlop={8}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, minHeight: 36 }}>
+                <Icon name="info" size={15} color={C.lag} /><T w={600} size={13} color={C.lag}>Why?</T>
+              </Pressable>
+            )}
+          </View>
           <ShelfChip name={l.category} full onPress={() => setPicker(true)} />
         </View>
+        {why && <WhyBox l={l} />}
 
         <View style={{ gap: 8 }}>
           <T w={700} size={14}>Tags</T>
@@ -138,7 +149,7 @@ export default function LinkDetailScreen({ id }: { id: number }) {
         <Action icon="trash" label="Delete" color={C.err} onPress={del} />
       </View>
       <ShelfPicker visible={picker} current={l.category} suggested={l.ai_category} shelves={cats.data ?? []} onClose={() => setPicker(false)}
-        onPick={(name) => { patch({ category: name }, `Moved to ${shelfLook(name).short}.`); prefs.set((v) => ({ confirmed: [...v.confirmed, l.id] })) }} />
+        onPick={(name) => file(l, name)} />
     </SafeAreaView>
   )
 }

@@ -25,6 +25,30 @@ export interface Link {
   paywalled?: boolean;
   error: string | null;
   created_at: string;
+  /** Who decided the category: "you" (set by hand), "rule" (a site/keyword rule), "learned"
+   * (matches links you filed before) or "auto" (the categorizer). */
+  category_source?: CategorySource;
+  /** Other likely categories, best first, for one-tap fixes ("Is this Food & Cooking?"). */
+  suggestions?: string[];
+  /** Short reasons for the category, for a "Why this shelf?" popover. */
+  why?: string[];
+  reading_minutes?: number | null;
+  author?: string | null;
+  /** Only on the response to a category change that switched on a site rule. */
+  notice?: string | null;
+}
+
+export type CategorySource = "you" | "rule" | "learned" | "auto";
+
+/** A filing rule: links from a site, or mentioning a keyword, go to a category. */
+export interface Rule {
+  kind: "site" | "keyword";
+  value: string;
+  category: string;
+  /** learned = from your corrections (active after 2 of them); manual = you added it. */
+  source: "learned" | "manual";
+  hits: number;
+  active: boolean;
 }
 
 export interface LinkPage {
@@ -174,6 +198,13 @@ export function createClient({ baseUrl, getToken, onUnauthorized }: ClientOption
     listCategories: () => request<Category[]>("/api/categories"),
     addCategory: (name: string) => request<Category>("/api/categories", { method: "POST", body: { name } }),
     deleteCategory: (id: number) => request<void>(`/api/categories/${id}`, { method: "DELETE" }),
+
+    listRules: () => request<Rule[]>("/api/rules"),
+    /** Creates or replaces a rule. `value` is a site (any URL or host works) or a keyword. */
+    putRule: (kind: Rule["kind"], value: string, category: string) =>
+      request<Rule>("/api/rules", { method: "PUT", body: { kind, value, category } }),
+    deleteRule: (kind: Rule["kind"], value: string) =>
+      request<void>(`/api/rules/${kind}/${encodeURIComponent(value)}`, { method: "DELETE" }),
   };
 }
 

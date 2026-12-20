@@ -16,6 +16,7 @@ import OnboardingPage from './pages/OnboardingPage'
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordPages'
 import SavePage from './pages/SavePage'
 import SearchPage from './pages/SearchPage'
+import RulesPage from './pages/RulesPage'
 import SettingsPage from './pages/SettingsPage'
 import ShelvesPage from './pages/ShelvesPage'
 
@@ -27,7 +28,7 @@ function Title() {
   const { pathname } = useLocation()
   useEffect(() => {
     const t = pathname === '/' ? 'Home' : pathname.startsWith('/shelf/') ? decodeURIComponent(pathname.slice(7))
-      : ({ '/all': 'All links', '/unread': 'Not opened yet', '/videos': 'Videos', '/shelves': 'Shelves', '/search': 'Search', '/settings': 'Settings', '/welcome': 'Welcome', '/login': 'Log in', '/signup': 'Create account', '/save': 'Save', '/forgot-password': 'Forgot password', '/reset-password': 'New password' } as Record<string, string>)[pathname]
+      : ({ '/all': 'All links', '/unread': 'Not opened yet', '/videos': 'Videos', '/shelves': 'Shelves', '/search': 'Search', '/settings': 'Settings', '/settings/rules': 'Filing rules', '/welcome': 'Welcome', '/login': 'Log in', '/signup': 'Create account', '/save': 'Save', '/forgot-password': 'Forgot password', '/reset-password': 'New password' } as Record<string, string>)[pathname]
     document.title = t ? `${t} · LinkVault` : 'LinkVault'
   }, [pathname])
   return null
@@ -66,6 +67,7 @@ function App() {
           <Route path="/shelves" element={<ShelvesPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/settings/rules" element={<RulesPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

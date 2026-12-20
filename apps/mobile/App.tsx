@@ -26,6 +26,7 @@ import ImportScreen from './src/screens/ImportScreen'
 import LinkDetailScreen from './src/screens/LinkDetailScreen'
 import ListScreen from './src/screens/ListScreen'
 import OnboardingScreen from './src/screens/OnboardingScreen'
+import RulesScreen from './src/screens/RulesScreen'
 import SearchScreen from './src/screens/SearchScreen'
 import SettingsScreen from './src/screens/SettingsScreen'
 import ShelvesScreen from './src/screens/ShelvesScreen'
@@ -104,6 +105,7 @@ function Main({ onboarding, endOnboarding }: { onboarding: boolean; endOnboardin
             : top.name === 'password' ? <ChangePasswordScreen />
             : top.name === 'sessions' ? <SessionsScreen />
             : top.name === 'delete' ? <DeleteAccountScreen />
+            : top.name === 'rules' ? <RulesScreen />
             : <ImportScreen />
         ) : (
           <>

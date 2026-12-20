@@ -16,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from . import learning
+from . import rules as rules_mod
 from .auth import (
     burn_password_check,
     check_reset_token,
@@ -28,11 +30,12 @@ from .auth import (
     verify_password,
 )
 from .config import settings
+from .learning import Personalizer
 from .logging_setup import setup_logging
 from .mailer import Mailer, make_mailer
 from .pipeline import InlineQueue, JobQueue, make_queue
 from .ratelimit import RateLimiter, client_ip
-from .store import Conflict, Link, Page, Store, Token, User, get_store, new_id, utcnow
+from .store import Conflict, Link, Page, Rule, Store, Token, User, get_store, new_id, utcnow
 from .taxonomy import CATEGORIES, CONTENT_TYPES
 from .urls import InvalidURL, canonicalize, url_hash
 
@@ -121,6 +124,14 @@ class LinkOut(BaseModel):
     image_url: str | None
     category: str | None
     ai_category: str | None
+    # Who decided the category: you (set by hand), rule (your site/keyword rule),
+    # learned (matches links you filed before), auto (the categorizer).
+    category_source: str = "auto"
+    # Other likely categories for one-tap fixes, best first (excludes the current one).
+    suggestions: list[str] = []
+    why: list[str] = []
+    reading_minutes: int | None = None
+    author: str | None = None
     content_type: str | None
     tags: list[str]
     summary: str | None
@@ -131,6 +142,8 @@ class LinkOut(BaseModel):
     paywalled: bool = False
     error: str | None
     created_at: datetime
+    # Set after a correction that switched on a site rule ("Links from x.com will now go to Food").
+    notice: str | None = None
 
 
 class LinkPage(BaseModel):
@@ -138,15 +151,45 @@ class LinkPage(BaseModel):
     next_cursor: int | None
 
 
+class RuleIn(BaseModel):
+    kind: str = Field(pattern="^(site|keyword)$")
+    value: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1, max_length=80)
+
+    def normalized_value(self) -> str:
+        v = " ".join(self.value.strip().lower().split())
+        if self.kind == "site":
+            host = rules_mod.host_of(v if "://" in v else "https://" + v)
+            return rules_mod.site_key(host)
+        return v[:60]
+
+
+class RuleOut(BaseModel):
+    kind: str
+    value: str
+    category: str
+    source: str
+    hits: int
+    active: bool
+
+    @classmethod
+    def of(cls, r: Rule) -> RuleOut:
+        return cls(kind=r.kind, value=r.value, category=r.category, source=r.source, hits=r.hits, active=r.active)
+
+
 class CategoryIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
-def to_out(link: Link, p: Page | None) -> LinkOut:
+def to_out(link: Link, p: Page | None, pers: Personalizer | None = None) -> LinkOut:
     p = p or Page(key=link.page_key, url=link.original_url)
+    place = (pers or Personalizer([], {})).place(link, p)
     return LinkOut(
         id=link.id, url=link.original_url, status=p.status, title=p.title, site_name=p.site_name,
-        image_url=p.image_url, category=link.category or p.category, ai_category=p.category,
+        image_url=p.image_url, category=place.category, ai_category=p.category,
+        category_source=place.source, why=place.why,
+        suggestions=[c for c in (p.suggestions or []) if c != place.category][:3],
+        reading_minutes=p.reading_minutes, author=p.author,
         content_type=p.content_type, tags=link.tags if link.tags is not None else (p.tags or []),
         summary=p.summary, confidence=p.confidence, note=link.note, source=link.source,
         is_read=link.is_read, paywalled=bool(p.paywalled),
@@ -199,7 +242,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
     app.state.limiter = limiter or RateLimiter()
     app.state.mailer = mailer or make_mailer()
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
-                       allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                        allow_headers=["Authorization", "Content-Type"], max_age=600)
 
     @app.middleware("http")
@@ -394,6 +437,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
                    content_type: str | None = Query(default=None, max_length=40), unread: bool = False,
                    cursor: int | None = None, limit: int = Query(default=30, ge=1, le=100)):
         filtered = any([q_, category, tag, content_type, unread])
+        pers = Personalizer.load(st, user.id)
         found: list[LinkOut] = []
         batch: list[Link] = []
         scanned = 0
@@ -402,7 +446,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         def flush() -> bool:
             pages = st.get_pages([lk.page_key for lk in batch])
             for lk in batch:
-                out = to_out(lk, pages.get(lk.page_key))
+                out = to_out(lk, pages.get(lk.page_key), pers)
                 if not filtered or _matches(out, category, tag, content_type, unread, q_):
                     found.append(out)
                     if len(found) > limit:
@@ -434,7 +478,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
     @app.get("/api/links/{link_id}", response_model=LinkOut)
     def get_link(link_id: int, user: User = Depends(user_dep), st: Store = Depends(db)):
         link = _own(st, user, link_id)
-        return to_out(link, st.get_page(link.page_key))
+        return to_out(link, st.get_page(link.page_key), Personalizer.load(st, user.id))
 
     @app.patch("/api/links/{link_id}", response_model=LinkOut)
     def update_link(link_id: int, body: UpdateLink, user: User = Depends(user_dep), st: Store = Depends(db)):
@@ -448,9 +492,16 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
             data["tags"] = list(dict.fromkeys(t.strip().lower()[:40] for t in data["tags"] if t.strip()))[:20]
         if "is_read" in data and data["is_read"] is None:
             data.pop("is_read")
+        page = st.get_page(link.page_key)
+        notice = None
+        if data.get("category") and data["category"] != link.category:
+            # A correction (or a confirmation of the suggested category): learn from it.
+            notice = learning.record_correction(st, user.id, link, page, data["category"])
         if data:
             link = st.update_link(user.id, link.id, data)
-        return to_out(link, st.get_page(link.page_key))
+        out = to_out(link, page, Personalizer.load(st, user.id))
+        out.notice = notice
+        return out
 
     @app.delete("/api/links/{link_id}", status_code=204)
     def delete_link(link_id: int, user: User = Depends(user_dep), st: Store = Depends(db)):
@@ -469,12 +520,13 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
 
     @app.get("/api/categories")
     def list_categories(user: User = Depends(user_dep), st: Store = Depends(db)):
-        links = list(st.iter_links(user.id, projection="id, user_id, page_key, original_url, category"))
+        links = list(st.iter_links(user.id, projection="id, user_id, page_key, original_url, category, tags"))
         need = [lk.page_key for lk in links if not lk.category]
         pages = st.get_pages(need) if need else {}
+        pers = Personalizer.load(st, user.id)
         counts: dict[str, int] = {}
         for lk in links:
-            name = lk.category or (pages[lk.page_key].category if lk.page_key in pages else None)
+            name = lk.category or pers.place(lk, pages.get(lk.page_key)).category
             if name:
                 counts[name] = counts.get(name, 0) + 1
         cats = sorted(st.list_categories(user.id), key=lambda c: c.id)
@@ -500,7 +552,41 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         for lk in st.iter_links(user.id):
             if lk.category == c.name:
                 st.update_link(user.id, lk.id, {}, remove=("category",))
+        learning.forget_category(st, user.id, c.name)
         st.delete_category(c)
+
+    # ---- filing rules (learned from corrections, or added by the user)
+
+    @app.get("/api/rules")
+    def list_rules(user: User = Depends(user_dep), st: Store = Depends(db)):
+        return sorted((RuleOut.of(r) for r in st.list_rules(user.id)), key=lambda r: (not r.active, r.kind, r.value))
+
+    @app.put("/api/rules", response_model=None)
+    def put_rule(body: RuleIn, user: User = Depends(user_dep), st: Store = Depends(db)):
+        if body.category not in {c.name for c in st.list_categories(user.id)}:
+            raise HTTPException(422, "unknown category; create it first")
+        value = body.normalized_value()
+        if not value:
+            raise HTTPException(422, "value is empty")
+        if body.kind == "site" and rules_mod.is_generic(value):
+            raise HTTPException(422, f"{value} hosts every kind of topic, so a site rule would misfile links; "
+                                     "use a keyword rule instead")
+        old = st.get_rule(user.id, body.kind, value)
+        if body.kind == "site" and old and old.active and old.category != body.category:
+            learning._vote(st, value, old.category, -1)
+        if body.kind == "site" and not (old and old.active and old.category == body.category):
+            learning._vote(st, value, body.category, +1)
+        return RuleOut.of(st.put_rule(user.id, Rule(kind=body.kind, value=value, category=body.category,
+                                                     source="manual", hits=max(old.hits if old else 0, 2))))
+
+    @app.delete("/api/rules/{kind}/{value}", status_code=204)
+    def delete_rule(kind: str, value: str, user: User = Depends(user_dep), st: Store = Depends(db)):
+        old = st.get_rule(user.id, kind, value)
+        if old is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "rule not found")
+        st.delete_rule(user.id, kind, value)
+        if kind == "site" and old.active:
+            learning._vote(st, value, old.category, -1)
 
     @app.get("/api/meta")
     def meta():

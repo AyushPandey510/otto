@@ -145,11 +145,33 @@ class Page(Model):
     error: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    suggestions: list = field(default_factory=list)   # likely categories, best first
+    reasons: list = field(default_factory=list)       # why the rules chose the category
+    reading_minutes: int | None = None
+    author: str | None = None
+    published: str | None = None
+    lang: str | None = None
     attempts: int = 0
     next_attempt_at: datetime | None = None
     claimed_at: datetime | None = None
     processed_at: datetime | None = None
     created_at: datetime | None = None
+
+
+@dataclass
+class Rule(Model):
+    """A user's filing rule: links from a site (kind "site") or mentioning a word (kind "keyword")
+    go to `category`. Learned site rules become active after `hits` >= 2 consistent corrections."""
+    kind: str
+    value: str
+    category: str
+    source: str = "learned"      # learned | manual
+    hits: int = 1
+    updated_at: datetime | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.source == "manual" or self.hits >= 2
 
 
 @dataclass
@@ -478,6 +500,41 @@ class Store:
             kw["ProjectionExpression"] = projection
         for item in self._query_all(**kw):
             yield Link.from_item(item)
+
+    # ------------------------------------------------------------ learning from corrections
+
+    def list_rules(self, uid: int) -> list[Rule]:
+        return [Rule.from_item(i) for i in self._query_all(
+            KeyConditionExpression=Key("PK").eq(_u(uid)) & Key("SK").begins_with("RULE#"))]
+
+    def get_rule(self, uid: int, kind: str, value: str) -> Rule | None:
+        return Rule.from_item(self.t.get_item(Key={"PK": _u(uid), "SK": f"RULE#{kind}#{value}"}).get("Item"))
+
+    def put_rule(self, uid: int, rule: Rule) -> Rule:
+        rule.updated_at = utcnow()
+        self.t.put_item(Item={"PK": _u(uid), "SK": f"RULE#{rule.kind}#{rule.value}", **rule.attrs()})
+        return rule
+
+    def delete_rule(self, uid: int, kind: str, value: str) -> bool:
+        r = self.t.delete_item(Key={"PK": _u(uid), "SK": f"RULE#{kind}#{value}"}, ReturnValues="ALL_OLD")
+        return bool(r.get("Attributes"))
+
+    def get_learned(self, uid: int) -> dict[str, dict[str, int]]:
+        item = self.t.get_item(Key={"PK": _u(uid), "SK": "LEARN"}).get("Item") or {}
+        return _plain(item.get("model") or {})
+
+    def put_learned(self, uid: int, model: dict[str, dict[str, int]]) -> None:
+        self.t.put_item(Item={"PK": _u(uid), "SK": "LEARN", "model": model, "updated_at": ts(utcnow())})
+
+    def get_domain_votes(self, site: str) -> dict[str, int]:
+        """How many users currently file this site under each category (anonymous counts)."""
+        item = self.t.get_item(Key={"PK": f"SITE#{site}", "SK": "VOTES"}).get("Item") or {}
+        return {k[2:]: int(v) for k, v in item.items() if k.startswith("c:") and int(v) > 0}
+
+    def add_domain_vote(self, site: str, category: str, delta: int = 1) -> None:
+        self.t.update_item(Key={"PK": f"SITE#{site}", "SK": "VOTES"}, UpdateExpression="ADD #c :d",
+                           ExpressionAttributeNames={"#c": f"c:{category}"},
+                           ExpressionAttributeValues={":d": delta})
 
     # ------------------------------------------------------------ rate limiting
 

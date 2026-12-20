@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { isProcessing, type Link } from '@linkvault/api-client'
 import { ageMs, siteOf, timeAgo, typeLabel } from '../lib/format'
+import { needsCheck, readTime } from '../lib/filing'
 import { prefs } from '../lib/store'
+import { ShelfQuestion } from './FileLink'
 import { useNav } from '../nav'
 import { C, shadow } from '../theme'
 import { Icon } from './Icon'
 import { Otto } from './Otto'
 import { Favicon, ShelfChip, ShelfTileIcon, T, Tag } from './ui'
 
-export const needsCheck = (l: Link, confirmed: number[]) => l.status === 'ready' && l.confidence === 'low' && !confirmed.includes(l.id)
+export { needsCheck } from '../lib/filing'
 
 const STEPS = ['Opening the page', 'Reading it', 'Picking a shelf', 'Writing a short summary']
 export function ProcessingSteps({ link }: { link: Link }) {
@@ -46,10 +48,10 @@ export function LinkRow({ l, summary = false }: { l: Link; summary?: boolean }) 
           : summary && l.summary ? <T size={13} color={C.ink2} numberOfLines={2}>{l.summary}</T> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Favicon url={l.url} size={16} />
-          <T size={12} color={C.ink3} numberOfLines={1} style={{ flexShrink: 1 }}>{siteOf(l)} · {timeAgo(l.created_at)}{typeLabel(l.content_type) && l.content_type !== 'article' ? ` · ${typeLabel(l.content_type)}` : ''}</T>
+          <T size={12} color={C.ink3} numberOfLines={1} style={{ flexShrink: 1 }}>{siteOf(l)} · {timeAgo(l.created_at)}{typeLabel(l.content_type) && l.content_type !== 'article' ? ` · ${typeLabel(l.content_type)}` : ''}{!proc && readTime(l) ? ` · ${readTime(l)}` : ''}</T>
           {!l.is_read && <View style={st.dot} accessibilityLabel="Not opened yet" />}
         </View>
-        {needsCheck(l, confirmed) && <View style={{ marginTop: 2 }}><Tag label="Check shelf?" tint={C.warnSoft} color={C.warn} /></View>}
+        {needsCheck(l, confirmed) && <View style={{ marginTop: 4, gap: 6 }}><Tag label="Check shelf?" tint={C.warnSoft} color={C.warn} /><ShelfQuestion l={l} compact /></View>}
       </View>
     </Pressable>
   )

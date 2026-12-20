@@ -10,6 +10,8 @@ import { scheduleDelete, undoDelete } from '../lib/undoDelete'
 import { Icon } from './Icon'
 import { Otto } from './Otto'
 import { ProcessingSteps, needsCheck } from './LinkCard'
+import { ShelfQuestion, WhyBox, WhyButton, useFileLink } from './FileLink'
+import { readTime } from '../lib/filing'
 import { useToast } from './Toasts'
 import { Favicon, ShelfChip, Skel } from './ui'
 
@@ -65,6 +67,8 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
   const p = prefs.use()
   const [note, setNote] = useState(l.note ?? '')
   const [tag, setTag] = useState('')
+  const [why, setWhy] = useState(false)
+  const file = useFileLink()
   useEffect(() => setNote(l.note ?? ''), [l.id, l.note])
 
   const patch = (pt: Parameters<typeof api.updateLink>[1], msg?: string) =>
@@ -87,14 +91,13 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
   }
 
   const proc = isProcessing(l)
-  const look = shelfLook(l.category)
   const check = needsCheck(l, p.confirmed)
   const ai = l.ai_category && l.ai_category !== l.category ? l.ai_category : null
 
   return (
     <div className="dbody">
       <div className="stack" style={{ gap: 10 }}>
-        <div className="row small muted"><Favicon url={l.url} />{siteOf(l)}{typeLabel(l.content_type) && <><span aria-hidden>·</span>{typeLabel(l.content_type)}</>}</div>
+        <div className="row wrap small muted"><Favicon url={l.url} />{siteOf(l)}{typeLabel(l.content_type) && <><span aria-hidden>·</span>{typeLabel(l.content_type)}</>}{readTime(l) && <><span aria-hidden>·</span>{readTime(l)}</>}{l.author && <><span aria-hidden>·</span>by {l.author}</>}</div>
         <h2 style={{ fontSize: 26, overflowWrap: 'anywhere' }}>{l.title || l.url}</h2>
         <div className="row wrap">
           <a className="btn btn-p" href={l.url} target="_blank" rel="noreferrer" onClick={() => !l.is_read && patch({ is_read: true })}>
@@ -129,20 +132,23 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
       {check && (
         <div className="banner b-warn" style={{ alignItems: 'flex-start' }}>
           <Icon name="info" size={20} />
-          <div className="grow stack" style={{ gap: 8 }}>
-            <span>Otto wasn't sure about this one. Is <b>{look.name}</b> the right shelf?</span>
-            <div className="row"><button className="btn btn-sm" onClick={() => prefs.set((v) => ({ confirmed: [...v.confirmed, l.id] }))}>Yes, keep it</button>
-              <span className="small">or pick another shelf below</span></div>
+          <div className="grow stack" style={{ gap: 10 }}>
+            <span>Otto wasn't sure about this one. Tap the right shelf and Otto learns for next time.</span>
+            <ShelfQuestion l={l} />
           </div>
         </div>
       )}
 
       <div className="field">
-        <label htmlFor="d-shelf">Shelf</label>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <label htmlFor="d-shelf">Shelf</label>
+          {!proc && l.status !== 'failed' && <WhyButton open={why} onToggle={() => setWhy(!why)} />}
+        </div>
+        {why && <WhyBox l={l} />}
         <div className="row">
           <ShelfChip name={l.category} />
           <select id="d-shelf" className="input grow" style={{ height: 44 }} value={l.category ?? ''} disabled={!cats.data}
-            onChange={(e) => { patch({ category: e.target.value }, `Moved to ${shelfLook(e.target.value).short}.`); prefs.set((v) => ({ confirmed: [...v.confirmed, l.id] })) }}>
+            onChange={(e) => file(l, e.target.value)}>
             {!l.category && <option value="">Choose a shelf…</option>}
             {cats.data?.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
           </select>
