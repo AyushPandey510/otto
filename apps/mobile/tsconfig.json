@@ -1,0 +1,8 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": { "@linkvault/api-client": ["../../packages/api-client/src/index.ts"] }
+  },
+  "include": ["**/*.ts", "**/*.tsx", "../../packages/api-client/src"]
+}

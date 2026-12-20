@@ -1,0 +1,395 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  LinkVault: FastAPI on Lambda (API Gateway HTTP API), DynamoDB single table, SQS job queue with a
+  worker Lambda, scheduled sweeper, and the React web app on S3 + CloudFront. CloudFront serves
+  the web app and proxies /api/* to API Gateway, so the browser talks to one origin.
+
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks: [W1030]   # CertificateArn is only used when DomainName is set
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Custom domain for the app (e.g. app.example.com). Leave empty to use the CloudFront domain.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: ACM certificate in us-east-1 for DomainName (required when DomainName is set).
+  AnthropicSecretArn:
+    Type: String
+    Description: Secrets Manager secret holding the Anthropic API key (raw string or {"ANTHROPIC_API_KEY":"..."}).
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: Random string CloudFront sends to the API; requests without it are refused.
+  MailFrom:
+    Type: String
+    Description: Verified SES sender, e.g. "LinkVault <no-reply@example.com>".
+  ClaudeModel:
+    Type: String
+    Default: claude-sonnet-5-5
+  WorkerConcurrency:
+    Type: Number
+    Default: 10
+    Description: Max parallel worker Lambdas. Caps the Claude request rate and cost.
+  AlarmEmail:
+    Type: String
+    Default: ""
+
+Rules:
+  ProdNeedsDomain:
+    RuleCondition: !Equals [!Ref Stage, prod]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref DomainName, ""]]
+        AssertDescription: Stage=prod needs DomainName (and CertificateArn). Use Stage=dev to try it without a domain.
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: Stage=prod needs an ACM certificate in us-east-1 (CertificateArn).
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  IsProd: !Equals [!Ref Stage, prod]
+
+Globals:
+  Function:
+    Architectures: [arm64]
+    MemorySize: 1024
+    Tracing: Active
+    LoggingConfig:
+      LogFormat: Text
+    Environment:
+      Variables:
+        LINKVAULT_ENV: !If [IsProd, production, development]
+        LINKVAULT_TABLE: !Ref Table
+        LINKVAULT_QUEUE: sqs
+        LINKVAULT_QUEUE_URL: !Ref JobsQueue
+        # Without a custom domain (dev/staging) the web app and API share the CloudFront origin.
+        LINKVAULT_PUBLIC_URL: !If [HasDomain, !Sub "https://${DomainName}", !Ref AWS::NoValue]
+        LINKVAULT_CORS_ORIGINS: !If [HasDomain, !Sub "https://${DomainName}", !Ref AWS::NoValue]
+        LINKVAULT_ORIGIN_SECRET: !Ref OriginSecret
+        LINKVAULT_MAIL: ses
+        LINKVAULT_MAIL_FROM: !Ref MailFrom
+        LINKVAULT_CLASSIFIER: claude
+        LINKVAULT_MODEL: !Ref ClaudeModel
+        LINKVAULT_STUCK_AFTER_S: "300"
+        ANTHROPIC_SECRET_ARN: !Ref AnthropicSecretArn
+
+Resources:
+  # ------------------------------------------------------------------ data
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub linkvault-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  JobsDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub linkvault-${Stage}-jobs-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  JobsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub linkvault-${Stage}-jobs
+      VisibilityTimeout: 720          # 6x the worker timeout, as AWS recommends
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JobsDLQ.Arn
+        maxReceiveCount: 5
+
+  # ------------------------------------------------------------------ compute
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub linkvault-${Stage}-api
+      PackageType: Image
+      ImageConfig: { Command: [linkvault.lambda_handlers.api] }
+      Timeout: 29
+      Events:
+        Http:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi }
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt JobsQueue.QueueName }
+        - Statement:
+            - Effect: Allow
+              Action: [ses:SendEmail]
+              Resource: "*"
+    Metadata:
+      DockerContext: ..
+      Dockerfile: infra/lambda.Dockerfile
+      DockerTag: python3.13
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub linkvault-${Stage}-worker
+      PackageType: Image
+      ImageConfig: { Command: [linkvault.lambda_handlers.worker] }
+      Timeout: 120
+      ReservedConcurrentExecutions: !Ref WorkerConcurrency
+      Events:
+        Jobs:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt JobsQueue.Arn
+            BatchSize: 5
+            MaximumBatchingWindowInSeconds: 1
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            ScalingConfig: { MaximumConcurrency: !Ref WorkerConcurrency }
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt JobsQueue.QueueName }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref AnthropicSecretArn }
+    Metadata:
+      DockerContext: ..
+      Dockerfile: infra/lambda.Dockerfile
+      DockerTag: python3.13
+
+  SweepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub linkvault-${Stage}-sweep
+      PackageType: Image
+      ImageConfig: { Command: [linkvault.lambda_handlers.sweep] }
+      Timeout: 60
+      MemorySize: 512
+      Events:
+        Every10Min:
+          Type: Schedule
+          Properties: { Schedule: rate(10 minutes) }
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref Table }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt JobsQueue.QueueName }
+    Metadata:
+      DockerContext: ..
+      Dockerfile: infra/lambda.Dockerfile
+      DockerTag: python3.13
+
+  # ------------------------------------------------------------------ web app (S3 + CloudFront)
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${WebBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+
+  WebOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub linkvault-${Stage}-web
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # SPA routing: any path without a file extension serves index.html (API paths never reach this).
+  SpaRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub linkvault-${Stage}-spa
+      AutoPublish: true
+      FunctionConfig: { Comment: SPA fallback, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request;
+          if (!r.uri.includes('.', r.uri.lastIndexOf('/'))) { r.uri = '/index.html'; }
+          return r;
+        }
+
+  ApiOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub linkvault-${Stage}-api
+        CookiesConfig: { CookieBehavior: none }
+        QueryStringsConfig: { QueryStringBehavior: all }
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers: [Authorization, Content-Type, User-Agent, X-Request-ID, CloudFront-Viewer-Address, Origin]
+
+  SecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub linkvault-${Stage}-security
+        SecurityHeadersConfig:
+          StrictTransportSecurity: { AccessControlMaxAgeSec: 63072000, IncludeSubdomains: true, Override: true }
+          ContentTypeOptions: { Override: true }
+          FrameOptions: { FrameOption: DENY, Override: true }
+          ReferrerPolicy: { ReferrerPolicy: strict-origin-when-cross-origin, Override: true }
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        DefaultRootObject: index.html
+        Aliases: !If [HasDomain, [!Ref DomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasDomain
+          - { AcmCertificateArn: !Ref CertificateArn, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021 }
+          - { CloudFrontDefaultCertificate: true }
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebOAC.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+          - Id: api
+            DomainName: !Sub ${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+            CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] }
+            OriginCustomHeaders:
+              - { HeaderName: X-Origin-Verify, HeaderValue: !Ref OriginSecret }
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref SecurityHeaders
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt SpaRewrite.FunctionMetadata.FunctionARN }
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad        # Managed-CachingDisabled
+            OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
+
+  # ------------------------------------------------------------------ alarms
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlarmEmail
+    Properties:
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlarmEmail }]
+
+  DLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmDescription: Jobs are landing in the dead-letter queue
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt JobsDLQ.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlarmTopic]
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmDescription: Worker Lambda errors (fetch/classify crashes)
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref WorkerFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmDescription: API Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ApiFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  AppUrl:
+    Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+  CloudFrontDomain:
+    Description: Point your DomainName's DNS (CNAME / Route 53 alias) here.
+    Value: !GetAtt Distribution.DomainName
+  DistributionId:
+    Value: !Ref Distribution
+  WebBucketName:
+    Value: !Ref WebBucket
+  TableName:
+    Value: !Ref Table
+  JobsQueueUrl:
+    Value: !Ref JobsQueue
+  JobsDLQUrl:
+    Value: !Ref JobsDLQ

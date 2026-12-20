@@ -1,0 +1,27 @@
+# sam build && sam deploy            (uses [default]; run from infra/)
+# sam deploy --config-env dev        (a separate dev stack without a custom domain)
+version = 0.1
+
+[default.global.parameters]
+stack_name = "linkvault-prod"
+region = "ap-south-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_image_repos = true
+parameter_overrides = "Stage=prod"
+
+[dev.global.parameters]
+stack_name = "linkvault-dev"
+region = "ap-south-1"
+
+[dev.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+resolve_image_repos = true
+parameter_overrides = "Stage=dev"

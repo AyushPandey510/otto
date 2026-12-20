@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy to AWS (prod stack) after the checks pass
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: requirements*.txt }
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check linkvault tests
+      - name: Tests (DynamoDB/SQS mocked with moto)
+        run: pytest -q
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install aws-sam-cli cfn-lint
+      - name: Validate SAM template
+        env: { AWS_DEFAULT_REGION: us-east-1, SAM_CLI_TELEMETRY: "0" }
+        run: sam validate --lint -t infra/template.yaml
+      - uses: docker/setup-qemu-action@v3      # Lambda runs on arm64 (Graviton)
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Lambda image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/lambda.Dockerfile
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/mobile/package-lock.json }
+      - run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit
+
+  # Manual only. Needs repo secret AWS_DEPLOY_ROLE_ARN (an IAM role trusting GitHub OIDC) and a
+  # filled-in samconfig.toml / parameter overrides (domain, certificate, secret ARN, sender).
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    needs: [backend, infra, web]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: { id-token: write, contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ secrets.AWS_DEPLOY_ROLE_ARN }}", aws-region: us-east-1 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: docker/setup-qemu-action@v3
+      - run: pip install aws-sam-cli
+      - name: Deploy backend
+        working-directory: infra
+        run: sam build && sam deploy --no-confirm-changeset --no-fail-on-empty-changeset
+      - name: Publish web app
+        run: infra/deploy-web.sh linkvault-prod

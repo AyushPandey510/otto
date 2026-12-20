@@ -1,0 +1,8 @@
+{
+  "name": "@linkvault/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typed client for the LinkVault REST API, shared by the web and mobile apps. Plain TS, no dependencies.",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

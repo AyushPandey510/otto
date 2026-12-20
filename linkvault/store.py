@@ -1,0 +1,508 @@
+"""DynamoDB storage (single-table design).
+
+Two layers, as in the architecture doc:
+- Page is global: one item per canonical URL with fetched metadata and the AI category, tags and
+  summary. A link saved by 1,000 users is fetched and summarized once.
+- Link is per user: which user saved which page plus their own category, tags and note. A null
+  category/tags means "use the page's AI suggestion".
+
+Item layout (PK / SK, GSI1PK / GSI1SK):
+  User           U#<uid>            PROFILE
+  Email -> user  EMAIL#<email>      EMAIL                 (makes emails unique)
+  Session token  TOK#<sha256>       TOK                   GSI1: U#<uid>#TOK / <id>      TTL
+  Reset token    RESET#<sha256>     RESET                                               TTL
+  Category       U#<uid>            CAT#<id>
+  Category name  U#<uid>            CATNAME#<lower name>  (makes names unique per user)
+  Link           U#<uid>            LINK#<id, 16 digits>  (ids are time-ordered: newest first)
+  Link guard     U#<uid>            LP#<url hash>         (one link per user per page)
+  Page           P#<url hash>       PAGE                  GSI1: Q / <due time> while queued
+  Rate counter   RL#<key>#<bucket>  RL                                                  TTL
+IDs are integers (time in ms * 1000 + random) so the existing clients keep working.
+"""
+from __future__ import annotations
+
+import secrets
+import time
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+import boto3
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+from .config import settings
+
+TS_FMT = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+class Conflict(Exception):
+    pass
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ts(dt: datetime | None) -> str | None:
+    """Fixed-width UTC timestamps, so string order == time order in DynamoDB comparisons."""
+    return dt.astimezone(timezone.utc).strftime(TS_FMT) if dt else None
+
+
+def parse_ts(v: str | None) -> datetime | None:
+    return datetime.strptime(v, TS_FMT).replace(tzinfo=timezone.utc) if v else None
+
+
+def new_id() -> int:
+    return int(time.time() * 1000) * 1000 + secrets.randbelow(1000)
+
+
+def _plain(v: Any) -> Any:
+    if isinstance(v, Decimal):
+        return int(v) if v == v.to_integral_value() else float(v)
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    return v
+
+
+class Model:
+    """Dataclass <-> DynamoDB item. None values are not stored; datetimes are fixed-width strings."""
+
+    @classmethod
+    def from_item(cls, item: dict | None):
+        if not item:
+            return None
+        kw = {}
+        for f in fields(cls):
+            if f.name in item:
+                v = _plain(item[f.name])
+                kw[f.name] = parse_ts(v) if f.name.endswith(("_at",)) else v
+        return cls(**kw)
+
+    def attrs(self) -> dict:
+        out = {}
+        for k, v in asdict(self).items():
+            if v is None:
+                continue
+            out[k] = ts(v) if isinstance(v, datetime) else v
+        return out
+
+
+@dataclass
+class User(Model):
+    id: int
+    email: str
+    password_hash: str
+    created_at: datetime | None = None
+    reset_hash: str | None = None
+    reset_expires_at: datetime | None = None
+
+
+@dataclass
+class Token(Model):
+    id: int
+    token_hash: str
+    user_id: int
+    label: str = "web"
+    user_agent: str | None = None
+    created_at: datetime | None = None
+    last_used_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+@dataclass
+class Category(Model):
+    id: int
+    user_id: int
+    name: str
+    is_default: bool = False
+
+
+@dataclass
+class Page(Model):
+    key: str                      # sha256 of the canonical URL
+    url: str
+    status: str = "pending"       # pending -> processing -> ready | failed
+    final_url: str | None = None
+    title: str | None = None
+    site_name: str | None = None
+    description: str | None = None
+    image_url: str | None = None
+    category: str | None = None
+    content_type: str | None = None
+    tags: list = field(default_factory=list)
+    summary: str | None = None
+    confidence: str | None = None
+    classifier: str | None = None
+    fetch_error: str | None = None
+    extraction: str | None = None
+    paywalled: bool = False
+    error: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    attempts: int = 0
+    next_attempt_at: datetime | None = None
+    claimed_at: datetime | None = None
+    processed_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass
+class Link(Model):
+    id: int
+    user_id: int
+    page_key: str
+    original_url: str
+    category: str | None = None
+    tags: list | None = None
+    note: str | None = None
+    source: str = "web"
+    is_read: bool = False
+    created_at: datetime | None = None
+
+
+def _u(uid: int) -> str:
+    return f"U#{uid}"
+
+
+def _link_sk(link_id: int) -> str:
+    return f"LINK#{link_id:016d}"
+
+
+QUEUED = ("pending", "processing")
+
+
+class Store:
+    def __init__(self, table_name: str | None = None, resource=None):
+        self.table_name = table_name or settings.table_name
+        self.ddb = resource or boto3.resource(
+            "dynamodb", endpoint_url=settings.dynamodb_endpoint,
+            config=Config(retries={"max_attempts": 5, "mode": "standard"}, connect_timeout=3, read_timeout=5))
+        self.t = self.ddb.Table(self.table_name)
+        self.client = self.ddb.meta.client
+
+    # ------------------------------------------------------------ schema (dev/tests; prod uses SAM)
+
+    def create_table(self) -> None:
+        self.client.create_table(
+            TableName=self.table_name, BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "GSI1PK", "GSI1SK")],
+            KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+            GlobalSecondaryIndexes=[{
+                "IndexName": "GSI1",
+                "KeySchema": [{"AttributeName": "GSI1PK", "KeyType": "HASH"}, {"AttributeName": "GSI1SK", "KeyType": "RANGE"}],
+                "Projection": {"ProjectionType": "ALL"},
+            }],
+        )
+        self.client.get_waiter("table_exists").wait(TableName=self.table_name)
+        try:
+            self.client.update_time_to_live(TableName=self.table_name,
+                                            TimeToLiveSpecification={"Enabled": True, "AttributeName": "ttl"})
+        except ClientError:  # DynamoDB Local may not support TTL
+            pass
+
+    def ping(self) -> bool:
+        self.t.get_item(Key={"PK": "PING", "SK": "PING"})
+        return True
+
+    # ------------------------------------------------------------ helpers
+
+    def _query_all(self, **kw) -> Iterator[dict]:
+        while True:
+            r = self.t.query(**kw)
+            yield from r.get("Items", [])
+            if "LastEvaluatedKey" not in r:
+                return
+            kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+
+    def _update(self, key: dict, values: dict, remove: tuple[str, ...] = (), condition=None,
+                return_new: bool = False) -> dict | None:
+        names, vals, sets = {}, {}, []
+        for i, (k, v) in enumerate(values.items()):
+            if v is None:
+                remove = (*remove, k)
+                continue
+            names[f"#lva{i}"] = k
+            vals[f":lvv{i}"] = ts(v) if isinstance(v, datetime) else v
+            sets.append(f"#lva{i} = :lvv{i}")
+        rems = []
+        for j, k in enumerate(dict.fromkeys(remove)):
+            names[f"#lvr{j}"] = k
+            rems.append(f"#lvr{j}")
+        expr = (("SET " + ", ".join(sets)) if sets else "") + ((" REMOVE " + ", ".join(rems)) if rems else "")
+        kw: dict[str, Any] = {"Key": key, "UpdateExpression": expr.strip(), "ExpressionAttributeNames": names}
+        if vals:
+            kw["ExpressionAttributeValues"] = vals
+        if condition is not None:
+            kw["ConditionExpression"] = condition
+        if return_new:
+            kw["ReturnValues"] = "ALL_NEW"
+        r = self.t.update_item(**kw)
+        return r.get("Attributes")
+
+    # ------------------------------------------------------------ users
+
+    def create_user(self, email: str, password_hash: str, default_categories: list[str]) -> User:
+        user = User(id=new_id(), email=email, password_hash=password_hash, created_at=utcnow())
+        try:
+            self.client.transact_write_items(TransactItems=[
+                {"Put": {"TableName": self.table_name, "Item": {"PK": f"EMAIL#{email}", "SK": "EMAIL", "user_id": user.id},
+                         "ConditionExpression": "attribute_not_exists(PK)"}},
+                {"Put": {"TableName": self.table_name, "Item": {"PK": _u(user.id), "SK": "PROFILE", **user.attrs()}}},
+            ])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "TransactionCanceledException":
+                raise Conflict("email already registered") from None
+            raise
+        base = new_id()
+        with self.t.batch_writer() as bw:
+            for i, name in enumerate(default_categories):
+                c = Category(id=base + i, user_id=user.id, name=name, is_default=True)
+                bw.put_item(Item={"PK": _u(user.id), "SK": f"CAT#{c.id:016d}", **c.attrs()})
+                bw.put_item(Item={"PK": _u(user.id), "SK": f"CATNAME#{name.lower()}", "category_id": c.id})
+        return user
+
+    def get_user(self, uid: int) -> User | None:
+        return User.from_item(self.t.get_item(Key={"PK": _u(uid), "SK": "PROFILE"}).get("Item"))
+
+    def get_user_by_email(self, email: str) -> User | None:
+        item = self.t.get_item(Key={"PK": f"EMAIL#{email}", "SK": "EMAIL"}).get("Item")
+        return self.get_user(int(item["user_id"])) if item else None
+
+    def update_user(self, uid: int, **values) -> None:
+        self._update({"PK": _u(uid), "SK": "PROFILE"}, values)
+
+    def delete_user(self, uid: int) -> None:
+        user = self.get_user(uid)
+        if user is None:
+            return
+        self.delete_tokens(uid)
+        keys = [{"PK": i["PK"], "SK": i["SK"]} for i in self._query_all(
+            KeyConditionExpression=Key("PK").eq(_u(uid)), ProjectionExpression="PK, SK")]
+        with self.t.batch_writer() as bw:
+            for k in keys:
+                bw.delete_item(Key=k)
+            bw.delete_item(Key={"PK": f"EMAIL#{user.email}", "SK": "EMAIL"})
+
+    # ------------------------------------------------------------ sessions
+
+    def put_token(self, tok: Token) -> None:
+        self.t.put_item(Item={"PK": f"TOK#{tok.token_hash}", "SK": "TOK", "GSI1PK": f"{_u(tok.user_id)}#TOK",
+                              "GSI1SK": f"{tok.id:016d}", "ttl": int(tok.expires_at.timestamp()), **tok.attrs()})
+
+    def get_token(self, token_hash: str) -> Token | None:
+        return Token.from_item(self.t.get_item(Key={"PK": f"TOK#{token_hash}", "SK": "TOK"}).get("Item"))
+
+    def touch_token(self, token_hash: str, when: datetime) -> None:
+        self._update({"PK": f"TOK#{token_hash}", "SK": "TOK"}, {"last_used_at": when})
+
+    def delete_token(self, token_hash: str) -> None:
+        self.t.delete_item(Key={"PK": f"TOK#{token_hash}", "SK": "TOK"})
+
+    def list_tokens(self, uid: int) -> list[Token]:
+        return [Token.from_item(i) for i in self._query_all(
+            IndexName="GSI1", KeyConditionExpression=Key("GSI1PK").eq(f"{_u(uid)}#TOK"))]
+
+    def delete_tokens(self, uid: int, keep_hash: str | None = None) -> int:
+        n = 0
+        with self.t.batch_writer() as bw:
+            for tok in self.list_tokens(uid):
+                if tok.token_hash != keep_hash:
+                    bw.delete_item(Key={"PK": f"TOK#{tok.token_hash}", "SK": "TOK"})
+                    n += 1
+        return n
+
+    # ------------------------------------------------------------ categories
+
+    def list_categories(self, uid: int) -> list[Category]:
+        return [Category.from_item(i) for i in self._query_all(
+            KeyConditionExpression=Key("PK").eq(_u(uid)) & Key("SK").begins_with("CAT#"))]
+
+    def add_category(self, uid: int, name: str) -> Category:
+        c = Category(id=new_id(), user_id=uid, name=name)
+        try:
+            self.client.transact_write_items(TransactItems=[
+                {"Put": {"TableName": self.table_name,
+                         "Item": {"PK": _u(uid), "SK": f"CATNAME#{name.lower()}", "category_id": c.id},
+                         "ConditionExpression": "attribute_not_exists(PK)"}},
+                {"Put": {"TableName": self.table_name, "Item": {"PK": _u(uid), "SK": f"CAT#{c.id:016d}", **c.attrs()}}},
+            ])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "TransactionCanceledException":
+                raise Conflict("category exists") from None
+            raise
+        return c
+
+    def get_category(self, uid: int, cat_id: int) -> Category | None:
+        return Category.from_item(self.t.get_item(Key={"PK": _u(uid), "SK": f"CAT#{cat_id:016d}"}).get("Item"))
+
+    def delete_category(self, c: Category) -> None:
+        with self.t.batch_writer() as bw:
+            bw.delete_item(Key={"PK": _u(c.user_id), "SK": f"CAT#{c.id:016d}"})
+            bw.delete_item(Key={"PK": _u(c.user_id), "SK": f"CATNAME#{c.name.lower()}"})
+
+    # ------------------------------------------------------------ pages
+
+    def get_page(self, key: str) -> Page | None:
+        return Page.from_item(self.t.get_item(Key={"PK": f"P#{key}", "SK": "PAGE"}).get("Item"))
+
+    def get_pages(self, keys: list[str]) -> dict[str, Page]:
+        out: dict[str, Page] = {}
+        todo = [{"PK": f"P#{k}", "SK": "PAGE"} for k in dict.fromkeys(keys)]
+        while todo:
+            batch, todo = todo[:100], todo[100:]
+            req = {self.table_name: {"Keys": batch}}
+            for _ in range(8):
+                r = self.ddb.batch_get_item(RequestItems=req)
+                for item in r["Responses"].get(self.table_name, []):
+                    p = Page.from_item(item)
+                    out[p.key] = p
+                req = r.get("UnprocessedKeys") or {}
+                if not req:
+                    break
+                time.sleep(0.05)
+        return out
+
+    def create_page(self, key: str, url: str) -> tuple[Page, bool]:
+        """Create the page if new. Returns (page, created)."""
+        now = utcnow()
+        p = Page(key=key, url=url, status="pending", created_at=now)
+        try:
+            self.t.put_item(Item={"PK": f"P#{key}", "SK": "PAGE", "GSI1PK": "Q", "GSI1SK": ts(now), **p.attrs()},
+                            ConditionExpression="attribute_not_exists(PK)")
+            return p, True
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+        return self.get_page(key), False
+
+    def update_page(self, key: str, **values) -> Page:
+        """Update fields; keeps the queue index (GSI1) in step with the status."""
+        status = values.get("status")
+        remove: tuple[str, ...] = ()
+        if status in QUEUED:
+            due = values.get("next_attempt_at") or values.get("claimed_at") or utcnow()
+            values.update(GSI1PK="Q", GSI1SK=ts(due))
+        elif status is not None:
+            remove = ("GSI1PK", "GSI1SK")
+        return Page.from_item(self._update({"PK": f"P#{key}", "SK": "PAGE"}, values, remove=remove, return_new=True))
+
+    def requeue_page(self, key: str, from_statuses: tuple[str, ...]) -> bool:
+        """Put a ready/failed page back in the queue with a fresh attempt budget."""
+        try:
+            self._update(
+                {"PK": f"P#{key}", "SK": "PAGE"},
+                {"status": "pending", "attempts": 0, "GSI1PK": "Q", "GSI1SK": ts(utcnow())},
+                remove=("next_attempt_at",),
+                condition=Attr("status").is_in(list(from_statuses)))
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    def claim_page(self, key: str, now: datetime, stuck_before: datetime) -> Page | None:
+        """Atomically move a due page to `processing`. None if someone else has it or it's not due."""
+        cond = ((Attr("status").eq("pending") & (Attr("next_attempt_at").not_exists() | Attr("next_attempt_at").lte(ts(now))))
+                | (Attr("status").eq("processing") & Attr("claimed_at").lt(ts(stuck_before))))
+        try:
+            item = self.t.update_item(
+                Key={"PK": f"P#{key}", "SK": "PAGE"},
+                UpdateExpression="SET #s = :p, claimed_at = :now, GSI1SK = :now ADD attempts :one",
+                ConditionExpression=cond,
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":p": "processing", ":now": ts(now), ":one": 1},
+                ReturnValues="ALL_NEW")["Attributes"]
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return None
+            raise
+        return Page.from_item(item)
+
+    def queued_pages(self, due_before: datetime, limit: int = 100) -> list[Page]:
+        """Pages waiting in the queue whose time has come (pending and due, or processing and stuck)."""
+        r = self.t.query(IndexName="GSI1", KeyConditionExpression=Key("GSI1PK").eq("Q") & Key("GSI1SK").lte(ts(due_before)),
+                         Limit=limit)
+        return [Page.from_item(i) for i in r.get("Items", [])]
+
+    # ------------------------------------------------------------ links
+
+    def create_link(self, link: Link) -> tuple[Link, bool]:
+        """One link per (user, page). Returns (link, created)."""
+        uid = link.user_id
+        for _ in range(5):
+            try:
+                self.client.transact_write_items(TransactItems=[
+                    {"Put": {"TableName": self.table_name,
+                             "Item": {"PK": _u(uid), "SK": f"LP#{link.page_key}", "link_id": link.id},
+                             "ConditionExpression": "attribute_not_exists(PK)"}},
+                    {"Put": {"TableName": self.table_name, "Item": {"PK": _u(uid), "SK": _link_sk(link.id), **link.attrs()},
+                             "ConditionExpression": "attribute_not_exists(PK)"}},
+                ])
+                return link, True
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "TransactionCanceledException":
+                    raise
+                reasons = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
+                if len(reasons) == 2 and reasons[0] == "None" and reasons[1] == "ConditionalCheckFailed":
+                    link.id = new_id()  # id collision (same millisecond): pick another
+                    continue
+                break
+        guard = self.t.get_item(Key={"PK": _u(uid), "SK": f"LP#{link.page_key}"}, ConsistentRead=True)["Item"]
+        return self.get_link(uid, int(guard["link_id"])), False
+
+    def get_link(self, uid: int, link_id: int) -> Link | None:
+        return Link.from_item(self.t.get_item(Key={"PK": _u(uid), "SK": _link_sk(link_id)}).get("Item"))
+
+    def update_link(self, uid: int, link_id: int, values: dict, remove: tuple[str, ...] = ()) -> Link:
+        return Link.from_item(self._update({"PK": _u(uid), "SK": _link_sk(link_id)}, values, remove=remove,
+                                           condition=Attr("PK").exists(), return_new=True))
+
+    def delete_link(self, link: Link) -> None:
+        with self.t.batch_writer() as bw:
+            bw.delete_item(Key={"PK": _u(link.user_id), "SK": _link_sk(link.id)})
+            bw.delete_item(Key={"PK": _u(link.user_id), "SK": f"LP#{link.page_key}"})
+
+    def iter_links(self, uid: int, before_id: int | None = None, page_size: int = 100,
+                   projection: str | None = None) -> Iterator[Link]:
+        """A user's links, newest first."""
+        hi = _link_sk(before_id - 1) if before_id else "LINK#9999999999999999"
+        kw: dict[str, Any] = {"KeyConditionExpression": Key("PK").eq(_u(uid)) & Key("SK").between("LINK#", hi),
+                              "ScanIndexForward": False, "Limit": page_size}
+        if projection:
+            kw["ProjectionExpression"] = projection
+        for item in self._query_all(**kw):
+            yield Link.from_item(item)
+
+    # ------------------------------------------------------------ rate limiting
+
+    def incr_counter(self, key: str, window: int) -> int:
+        now = time.time()
+        bucket = int(now // window)
+        r = self.t.update_item(
+            Key={"PK": f"RL#{key}#{bucket}", "SK": "RL"},
+            UpdateExpression="ADD n :one SET #ttl = if_not_exists(#ttl, :exp)",
+            ExpressionAttributeNames={"#ttl": "ttl"},
+            ExpressionAttributeValues={":one": 1, ":exp": (bucket + 1) * window + 60},
+            ReturnValues="UPDATED_NEW")
+        return int(r["Attributes"]["n"])
+
+
+_store: Store | None = None
+
+
+def get_store() -> Store:
+    global _store
+    if _store is None:
+        _store = Store()
+    return _store
+
+
+def set_store(s: Store | None) -> None:
+    global _store
+    _store = s

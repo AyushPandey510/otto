@@ -1,0 +1,11 @@
+line-length = 130
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E731", "B008"]  # B008: FastAPI's Depends() defaults are intended
+
+[lint.per-file-ignores]
+"tests/conftest.py" = ["E402"]  # env vars must be set before importing the app
+"tests/*" = ["E501"]
+"linkvault/migrations/versions/*" = ["E501"]

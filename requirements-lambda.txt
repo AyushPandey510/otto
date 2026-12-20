@@ -1,0 +1,3 @@
+# Lambda image: runtime deps without the local dev server, plus the Lambda adapter.
+-r requirements.txt
+mangum>=0.19,<1              # 0.22

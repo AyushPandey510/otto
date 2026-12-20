@@ -1,0 +1,5 @@
+-r requirements-lambda.txt
+uvicorn[standard]>=0.30,<1   # local dev server
+pytest>=8
+ruff>=0.8
+moto[dynamodb,sqs,secretsmanager]>=5,<6
