@@ -10,7 +10,10 @@ export default defineConfig({
   server: {
     port: 5173,
     fs: { allow: ['../..'] },
-    // In dev the React app talks to the FastAPI backend through this proxy (same origin, no CORS).
-    proxy: { '/api': process.env.LINKVAULT_API ?? 'http://localhost:8000' },
+    // In dev the React app talks to the API through this proxy (same origin, no CORS).
+    // LINKVAULT_API can also be a deployed API, e.g. the stack's ApiUrl output.
+    proxy: {
+      '/api': { target: process.env.LINKVAULT_API ?? 'http://localhost:8000', changeOrigin: true, secure: true },
+    },
   },
 })
