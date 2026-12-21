@@ -87,11 +87,10 @@ function NavItem({ to, icon, children, count, end }: { to: string; icon: IconNam
 function Sidebar({ open }: { open: boolean }) {
   const cats = useCategories()
   const { pinned } = prefs.use()
-  const [all, setAll] = useState(false)
   const list = [...(cats.data ?? [])].sort((a, b) =>
     (pinned.includes(b.name) ? 1 : 0) - (pinned.includes(a.name) ? 1 : 0) || b.count - a.count)
-  const shown = all ? list : list.filter((c) => c.count > 0 || pinned.includes(c.name))
-  const hiddenN = list.length - shown.length
+  // Only shelves that hold links; empty ones stay out of the way (still pickable in a link's details).
+  const shown = list.filter((c) => c.count > 0)
   const total = cats.data?.reduce((n, c) => n + c.count, 0)
 
   return (
@@ -101,6 +100,7 @@ function Sidebar({ open }: { open: boolean }) {
       <NavItem to="/all" icon="inbox" count={total}>All links</NavItem>
       <NavItem to="/unread" icon="clock">Not opened yet</NavItem>
       <NavItem to="/videos" icon="video">Videos</NavItem>
+      <NavItem to="/collections" icon="stack">Collections</NavItem>
 
       <div className="navhead"><span>Shelves</span><NavLink to="/shelves" className="xs" style={{ fontWeight: 600 }}>Manage</NavLink></div>
       {cats.isPending && <div className="stack" style={{ gap: 8, padding: '0 12px' }}>{[1, 2, 3, 4].map((i) => <div key={i} className="skel" style={{ height: 22 }} />)}</div>}
@@ -115,8 +115,6 @@ function Sidebar({ open }: { open: boolean }) {
         )
       })}
       {cats.data && shown.length === 0 && <p className="xs muted" style={{ padding: '0 12px' }}>Shelves fill up as you save links.</p>}
-      {hiddenN > 0 && <button className="nav xs" onClick={() => setAll(true)} style={{ color: 'var(--ink3)' }}><Icon name="chevd" size={16} />Show {hiddenN} empty {hiddenN === 1 ? 'shelf' : 'shelves'}</button>}
-      {all && <button className="nav xs" onClick={() => setAll(false)} style={{ color: 'var(--ink3)' }}><Icon name="up" size={16} />Hide empty shelves</button>}
 
       <div style={{ marginTop: 'auto', paddingTop: 20 }}>
         <div className="card stack" style={{ padding: 16, gap: 10, marginBottom: 10, boxShadow: 'none', border: '1.5px solid var(--line)' }}>

@@ -11,6 +11,7 @@ import { readTime } from '../lib/filing'
 import { Otto, OttoHead } from '../components/Otto'
 import { ShelfPicker } from '../components/Sheet'
 import { useToast } from '../components/Toast'
+import { LinkCollections } from './CollectionsScreen'
 import { Banner, Button, Empty, Favicon, IconButton, Input, ShelfChip, ShelfIcon, Skel, T, Tag } from '../components/ui'
 import { useCategories, useLink, useLinkMutations } from '../hooks'
 import { shelfLook } from '../lib/cats'
@@ -136,6 +137,8 @@ export default function LinkDetailScreen({ id }: { id: number }) {
           <Input multiline value={note} onChangeText={setNote} placeholder="Why did you save this?" maxLength={5000} accessibilityLabel="Your note"
             onBlur={() => note !== (l.note ?? '') && patch({ note: note.trim() || null }, 'Note saved.')} />
         </View>
+
+        <LinkCollections linkId={l.id} />
 
         <View style={{ gap: 4 }}>
           <T size={13} color={C.ink3}>Saved {fullDate(l.created_at)} from {SOURCES[l.source] ?? l.source}</T>

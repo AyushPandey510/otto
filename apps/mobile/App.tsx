@@ -20,6 +20,7 @@ import { prefs } from './src/lib/store'
 import { NavCtx, type Nav, type Route, type Tab } from './src/nav'
 import { ChangePasswordScreen, DeleteAccountScreen, SessionsScreen } from './src/screens/AccountScreens'
 import AuthScreen from './src/screens/AuthScreen'
+import { CollectionScreen, CollectionsScreen } from './src/screens/CollectionsScreen'
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen'
 import HomeScreen from './src/screens/HomeScreen'
 import ImportScreen from './src/screens/ImportScreen'
@@ -106,6 +107,8 @@ function Main({ onboarding, endOnboarding }: { onboarding: boolean; endOnboardin
             : top.name === 'sessions' ? <SessionsScreen />
             : top.name === 'delete' ? <DeleteAccountScreen />
             : top.name === 'rules' ? <RulesScreen />
+            : top.name === 'collections' ? <CollectionsScreen />
+            : top.name === 'collection' ? <CollectionScreen key={`c${top.id}`} id={top.id} />
             : <ImportScreen />
         ) : (
           <>

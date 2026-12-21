@@ -23,7 +23,8 @@ export default function ShelvesScreen() {
   const [name, setName] = useState('')
   const [err, setErr] = useState('')
 
-  const list = [...(cats.data ?? [])].sort((a, b) => (pinned.includes(b.name) ? 1 : 0) - (pinned.includes(a.name) ? 1 : 0) || b.count - a.count)
+  // Only shelves that hold links; empty ones are still pickable from a link's details.
+  const list = [...(cats.data ?? [])].filter((c) => c.count > 0).sort((a, b) => (pinned.includes(b.name) ? 1 : 0) - (pinned.includes(a.name) ? 1 : 0) || b.count - a.count)
   const total = list.reduce((n, c) => n + c.count, 0)
   const used = list.filter((c) => c.count > 0).length
 
@@ -42,7 +43,7 @@ export default function ShelvesScreen() {
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={cats.isRefetching} onRefresh={() => { void cats.refetch() }} tintColor={C.lag} />}>
       <Header title="Shelves" right={<IconButton icon="plus" label="Add a shelf" onPress={() => { setErr(''); setAdding(true) }} />}
-        sub={cats.data ? `${total} ${total === 1 ? 'link' : 'links'} on ${used} ${used === 1 ? 'shelf' : 'shelves'}. Press and hold your own shelves to remove them.` : undefined} />
+        sub={cats.data ? `${total} ${total === 1 ? 'link' : 'links'} on ${used} ${used === 1 ? 'shelf' : 'shelves'}. Shelves with links show here. Press and hold your own shelves to remove them.` : undefined} />
       <View style={{ paddingHorizontal: 20, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {([['all', 'All links', 'inbox'], ['unread', 'Not opened', 'clock'], ['videos', 'Videos', 'video']] as const).map(([k, label, icon]) => (
@@ -50,17 +51,22 @@ export default function ShelvesScreen() {
               <Icon name={icon} size={20} color={C.lag} /><T w={600} size={13}>{label}</T>
             </Pressable>
           ))}
+          <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'collections' })} style={st.quick}>
+            <Icon name="stack" size={20} color={C.lag} /><T w={600} size={13}>Collections</T>
+          </Pressable>
         </View>
         {cats.isPending ? <Delayed><View style={st.grid}>{Array.from({ length: 8 }, (_, i) => <Skel key={i} w="48%" h={104} r={20} />)}</View></Delayed>
           : cats.isError ? <ErrorState error={cats.error} onRetry={() => cats.refetch()} />
-          : (
+          : list.length === 0 ? (
+            <T size={14} color={C.ink2}>No links on your shelves yet. Save one and its shelf shows up here.</T>
+          ) : (
             <View style={st.grid}>
               {list.map((c) => {
                 const l = shelfLook(c.name)
                 return (
                   <Pressable key={c.id} accessibilityRole="button" accessibilityLabel={`${c.name}, ${c.count} links`}
                     onPress={() => nav.push({ name: 'shelf', shelf: c.name })} onLongPress={c.is_default ? undefined : () => remove(c)}
-                    style={({ pressed }) => [st.tile, { backgroundColor: l.tint, opacity: c.count || !c.is_default ? 1 : 0.7, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+                    style={({ pressed }) => [st.tile, { backgroundColor: l.tint, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
                     <View style={st.tileIc}><ShelfIcon name={c.name} size={20} /></View>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
                       <T w={700} size={15} color={l.ink} numberOfLines={1} style={{ flex: 1 }}>{l.short}</T>

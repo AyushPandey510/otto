@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link as RLink, useNavigate } from 'react-router-dom'
+import { Link as RLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError } from '@linkvault/api-client'
 import { afterAuth, api, tokenStore } from '../api'
 import { GoogleButton, OrDivider } from '../components/GoogleButton'
@@ -18,12 +18,15 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
   const [err, setErr] = useState<{ field?: 'email' | 'pw'; text: string; switchTo?: 'login' } | null>(null)
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
+  // ?next=/c/<slug>: go back to the public collection the visitor came from.
+  const nextParam = useSearchParams()[0].get('next')
+  const next = nextParam && /^\/c\/[a-z0-9-]+$/.test(nextParam) ? nextParam : null
   const signup = mode === 'signup'
   const googleOn = useGoogleClientId() !== null
 
   function signedIn(r: { token: string; email: string }, isNew: boolean) {
     const done = prefs.get().onboarded.includes(r.email)
-    afterAuth.path = isNew && !done ? '/welcome' : '/'
+    afterAuth.path = next ?? (isNew && !done ? '/welcome' : '/')
     tokenStore.set(r.token, r.email)
     nav(afterAuth.path, { replace: true })
   }

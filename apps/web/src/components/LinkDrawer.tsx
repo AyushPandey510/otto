@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as RKE } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, isProcessing, type Link } from '@linkvault/api-client'
-import { useCategories, useLink, useLinkMutations } from '../hooks'
+import { useCategories, useCollectionMutations, useCollections, useLink, useLinkMutations } from '../hooks'
+import { NewCollectionDialog } from '../pages/CollectionsPage'
 import { api } from '../api'
 import { shelfLook } from '../lib/cats'
 import { fullDate, siteOf, typeLabel } from '../lib/format'
@@ -176,6 +177,8 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
           onChange={(e) => setNote(e.target.value)} onBlur={() => note !== (l.note ?? '') && patch({ note: note.trim() || null }, 'Note saved.')} />
       </div>
 
+      <AddToCollection linkId={l.id} />
+
       <div className="stack small muted" style={{ gap: 4, borderTop: '1px solid var(--line2)', paddingTop: 16 }}>
         <span>Saved {fullDate(l.created_at)} from {SOURCES[l.source] ?? l.source}</span>
         <span style={{ overflowWrap: 'anywhere' }}>{l.url}</span>
@@ -186,6 +189,36 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
         <span className="grow" />
         <button className="btn btn-sm btn-d" onClick={del}><Icon name="trash" size={16} />Delete</button>
       </div>
+    </div>
+  )
+}
+
+/** Tick the collections this link belongs to. */
+function AddToCollection({ linkId }: { linkId: number }) {
+  const cols = useCollections()
+  const m = useCollectionMutations()
+  const toast = useToast()
+  const [creating, setCreating] = useState(false)
+  const fail = (e: unknown) => toast({ text: `Couldn't change the collection: ${(e as Error).message}`, tone: 'err' })
+  const list = cols.data ?? []
+  return (
+    <div className="field">
+      <span className="lbl" id="cols-l">Collections</span>
+      <div className="row wrap" style={{ gap: 6 }} role="group" aria-labelledby="cols-l">
+        {list.map((c) => {
+          const inIt = c.link_ids.includes(linkId)
+          return (
+            <button key={c.id} type="button" className="chip colchip" aria-pressed={inIt} title={c.is_public ? 'Public collection' : 'Private collection'}
+              disabled={m.add.isPending || m.drop.isPending}
+              onClick={() => (inIt ? m.drop : m.add).mutate({ id: c.id, linkId }, {
+                onSuccess: () => toast({ text: inIt ? `Removed from ${c.title}.` : `Added to ${c.title}.`, tone: 'ok' }), onError: fail })}>
+              <Icon name={inIt ? 'check' : c.is_public ? 'globe' : 'lock'} size={14} />{c.title}
+            </button>
+          )
+        })}
+        <button type="button" className="chip colchip" onClick={() => setCreating(true)}><Icon name="plus" size={14} />{list.length ? 'New' : 'Add to a new collection'}</button>
+      </div>
+      {creating && <NewCollectionDialog linkId={linkId} onClose={() => setCreating(false)} onCreated={() => {}} />}
     </div>
   )
 }

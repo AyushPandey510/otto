@@ -268,3 +268,29 @@ body.calm *, body.calm *::before, body.calm *::after { animation: none !importan
   .ob-card { padding: 22px }
 }
 .drawer:focus, .main:focus, main:focus { outline: none }
+
+/* collections */
+.colgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px }
+.coltile { display: flex; flex-direction: column; background: #fff; border-radius: var(--r-card); box-shadow: var(--sh1); overflow: hidden; text-decoration: none; color: inherit; transition: transform .15s, box-shadow .15s }
+.coltile:hover { transform: translateY(-2px); box-shadow: var(--sh2); color: inherit }
+.colcover { height: 110px; background: #EEF0F6; display: flex; align-items: center; justify-content: center; overflow: hidden }
+.colcover img { width: 100%; height: 100%; object-fit: cover }
+.colitem { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px }
+.colchip { background: #EEF0F6; color: var(--ink2); cursor: pointer }
+.colchip[aria-pressed='true'] { background: var(--lag-soft); color: var(--lag) }
+.titleinput { font-family: 'Fredoka', sans-serif; font-size: 28px; font-weight: 600; height: 54px; border-color: transparent; background: transparent; padding: 0 8px; margin-left: -8px }
+.titleinput:hover { border-color: var(--line) }
+.pub { min-height: 100vh; background: var(--paper) }
+.pubtop { display: flex; align-items: center; gap: 10px; padding: 16px clamp(16px, 4vw, 40px); background: #fff; border-bottom: 1px solid var(--line2) }
+.pubmain { width: min(860px, 100%); margin: 0 auto; padding: 32px 20px 64px }
+.pubitem { display: flex; gap: 18px; padding: 16px; align-items: flex-start }
+.pubthumb { width: 168px; flex-shrink: 0; border-radius: 14px; overflow: hidden; display: block }
+.pubcap { border-left: 3px solid var(--tan); padding-left: 10px; font-style: italic; color: var(--ink) }
+@media (max-width: 600px) {
+  .pubitem { flex-direction: column }
+  .pubthumb { width: 100% }
+  .colitem { flex-wrap: wrap }
+}
+.pubthumb .thumb { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 14px }
+.pubthumb .thumb img { width: 100%; height: 100%; object-fit: cover }
+.pubtop > a { text-decoration: none }

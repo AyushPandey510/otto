@@ -111,6 +111,8 @@ class Settings:
     # Each new page costs a fetch: per-user daily save budget.
     rl_save_user_daily: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_SAVE_USER_DAILY", "500/86400"))
     rl_api_user: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_API_USER", "600/60"))
+    # Public collection pages (no sign-in), per visitor IP.
+    rl_public_ip: str = field(default_factory=lambda: os.getenv("LINKVAULT_RL_PUBLIC_IP", "120/60"))
 
     # ---- email (password reset): "ses" (AWS), "smtp", or "log" (dev: printed, not sent).
     mail_provider: str = field(default_factory=lambda: os.getenv("LINKVAULT_MAIL", "log"))

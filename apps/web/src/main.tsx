@@ -9,11 +9,14 @@ import { SaveDialogProvider } from './components/SaveDialog'
 import { ToastProvider } from './components/Toasts'
 import { applyBodyPrefs, prefs } from './lib/store'
 import AuthPage from './pages/AuthPage'
+import CollectionPage from './pages/CollectionPage'
+import CollectionsPage from './pages/CollectionsPage'
 import HomePage from './pages/HomePage'
 import LibraryPage from './pages/LibraryPage'
 import NotFoundPage from './pages/NotFoundPage'
 import OnboardingPage from './pages/OnboardingPage'
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordPages'
+import PublicCollectionPage from './pages/PublicCollectionPage'
 import SavePage from './pages/SavePage'
 import SearchPage from './pages/SearchPage'
 import RulesPage from './pages/RulesPage'
@@ -27,8 +30,9 @@ const queryClient = new QueryClient({
 function Title() {
   const { pathname } = useLocation()
   useEffect(() => {
+    if (pathname.startsWith('/c/')) return // the public page names itself after the collection
     const t = pathname === '/' ? 'Home' : pathname.startsWith('/shelf/') ? decodeURIComponent(pathname.slice(7))
-      : ({ '/all': 'All links', '/unread': 'Not opened yet', '/videos': 'Videos', '/shelves': 'Shelves', '/search': 'Search', '/settings': 'Settings', '/settings/rules': 'Filing rules', '/welcome': 'Welcome', '/login': 'Log in', '/signup': 'Create account', '/save': 'Save', '/forgot-password': 'Forgot password', '/reset-password': 'New password' } as Record<string, string>)[pathname]
+      : ({ '/all': 'All links', '/unread': 'Not opened yet', '/videos': 'Videos', '/shelves': 'Shelves', '/search': 'Search', '/settings': 'Settings', '/settings/rules': 'Filing rules', '/collections': 'Collections', '/welcome': 'Welcome', '/login': 'Log in', '/signup': 'Create account', '/save': 'Save', '/forgot-password': 'Forgot password', '/reset-password': 'New password' } as Record<string, string>)[pathname]
     document.title = t ? `${t} · LinkVault` : 'LinkVault'
   }, [pathname])
   return null
@@ -57,6 +61,8 @@ function App() {
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         {/* Bookmarklet and phone share-target landing page; handles its own logged-out state. */}
         <Route path="/save" element={<SavePage loggedIn={!!token} />} />
+        {/* A public collection: open to everyone, signed in or not. */}
+        <Route path="/c/:slug" element={<PublicCollectionPage loggedIn={!!token} />} />
         <Route path="/welcome" element={authed(<OnboardingPage />)} />
         <Route element={authed(<AppShell />)}>
           <Route path="/" element={<HomePage />} />
@@ -65,6 +71,8 @@ function App() {
           <Route path="/videos" element={<LibraryPage kind="videos" />} />
           <Route path="/shelf/:name" element={<ShelfRoute />} />
           <Route path="/shelves" element={<ShelvesPage />} />
+          <Route path="/collections" element={<CollectionsPage />} />
+          <Route path="/collections/:id" element={<CollectionPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/settings/rules" element={<RulesPage />} />

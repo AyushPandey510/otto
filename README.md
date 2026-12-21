@@ -42,6 +42,25 @@ Browser / phone ──HTTPS──> CloudFront ──/*──────> S3 (Re
 | HTTP | Security headers on API and web app (CSP, HSTS, frame-deny, nosniff), 256 KB body limit, request IDs, JSON logs in production, `/healthz` and `/readyz`, Swagger off in production. API Gateway only accepts traffic that came through CloudFront (secret origin header) |
 | Tests | 95+ pytest tests: API, Google sign-in (forged, expired, wrong-audience tokens; account linking), user isolation, dedupe, retries/backoff, stuck-job recovery, SQS worker and API Gateway events end to end (moto), SSRF incl. DNS rebinding, redirects, PDFs, paywalls, size and time limits, rule-based categorizing, learning from corrections, sessions, password reset, rate limits |
 
+## Public collections
+
+A collection is a hand-picked, ordered list of your links (web: Collections in the sidebar, or
+"Collections" in a link's details; phone: Shelves → Collections). Switch on **Public** and anyone
+can open it at `<LINKVAULT_PUBLIC_URL>/c/<slug>`, signed in or not. Signed-in visitors can save one
+link or the whole collection into their own vault.
+
+- What visitors see: the shared page data (title, site, summary, image, automatic category, tags),
+  plus the collection's title, description and per-link captions. Never the owner's notes, own
+  shelf names, read state or email. Links use the canonical URL (tracking params stripped).
+- Slugs are fixed at creation (`title-words-xxxxxx`, random tail), so renaming never breaks a link.
+  Making it private, deleting it, or deleting the account makes the link 404 at once (no caching).
+- API: `/api/collections` (CRUD, items, captions, order) and, without sign-in,
+  `GET /api/public/collections/{slug}`; `POST /api/public/collections/{slug}/save` copies it.
+- Limits: 50 collections per user, 200 links each; public page reads are rate limited per IP
+  (`LINKVAULT_RL_PUBLIC_IP`, default 120/60).
+- DynamoDB: `U#<uid> / COL#<id>` holds the collection with its items; `CSLUG#<slug>` maps a slug
+  to its owner. No new table or index, so no infra change.
+
 ## Run it locally
 
 Needs Python 3.11+, Docker and Node.js 20+. From the repo root:

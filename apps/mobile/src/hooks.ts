@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isProcessing, type Link, type LinkQuery, type LinkUpdate } from '@linkvault/api-client'
+import { isProcessing, type CollectionDetail, type CollectionPatch, type Link, type LinkQuery, type LinkUpdate } from '@linkvault/api-client'
 import { api } from './api'
 import { useHidden } from './lib/undoDelete'
 
@@ -45,10 +45,43 @@ export function useLinkMutations() {
       onSuccess: put,
     }),
     update: useMutation({ mutationFn: (v: { id: number; patch: LinkUpdate }) => api.updateLink(v.id, v.patch), onSuccess: put }),
-    remove: useMutation({ mutationFn: (id: number) => api.deleteLink(id), onSuccess: refresh }),
+    remove: useMutation({
+      mutationFn: (id: number) => api.deleteLink(id),
+      onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['collections'] }); qc.invalidateQueries({ queryKey: ['collection'] }) },
+    }),
     reprocess: useMutation({ mutationFn: (id: number) => api.reprocess(id), onSuccess: put }),
     addCategory: useMutation({ mutationFn: (name: string) => api.addCategory(name), onSuccess: refresh }),
     deleteCategory: useMutation({ mutationFn: (id: number) => api.deleteCategory(id), onSuccess: refresh }),
+  }
+}
+
+export const useCollections = () => useQuery({ queryKey: ['collections'], queryFn: api.listCollections })
+
+export function useCollection(id: number) {
+  return useQuery({
+    queryKey: ['collection', id],
+    queryFn: () => api.getCollection(id),
+    refetchInterval: (q) => (q.state.data?.items.some((i) => i.status === 'pending' || i.status === 'processing') ? 2000 : false),
+  })
+}
+
+export function useCollectionMutations() {
+  const qc = useQueryClient()
+  const put = (c: CollectionDetail) => { qc.setQueryData(['collection', c.id], c); qc.invalidateQueries({ queryKey: ['collections'] }) }
+  return {
+    create: useMutation({
+      mutationFn: (v: { title: string; description?: string | null; is_public?: boolean; link_ids?: number[] }) => api.createCollection(v),
+      onSuccess: put,
+    }),
+    update: useMutation({ mutationFn: (v: { id: number; patch: CollectionPatch }) => api.updateCollection(v.id, v.patch), onSuccess: put }),
+    remove: useMutation({
+      mutationFn: (id: number) => api.deleteCollection(id),
+      onSuccess: (_, id) => { qc.removeQueries({ queryKey: ['collection', id] }); qc.invalidateQueries({ queryKey: ['collections'] }) },
+    }),
+    add: useMutation({ mutationFn: (v: { id: number; linkId: number }) => api.addToCollection(v.id, v.linkId), onSuccess: put }),
+    drop: useMutation({ mutationFn: (v: { id: number; linkId: number }) => api.removeFromCollection(v.id, v.linkId), onSuccess: put }),
+    caption: useMutation({ mutationFn: (v: { id: number; linkId: number; caption: string | null }) => api.setCaption(v.id, v.linkId, v.caption), onSuccess: put }),
+    reorder: useMutation({ mutationFn: (v: { id: number; linkIds: number[] }) => api.reorderCollection(v.id, v.linkIds), onSuccess: put }),
   }
 }
 

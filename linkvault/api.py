@@ -36,6 +36,7 @@ from .logging_setup import setup_logging
 from .mailer import Mailer, make_mailer
 from .pipeline import InlineQueue, JobQueue, make_queue
 from .ratelimit import RateLimiter, client_ip
+from .sharing import make_router as collections_router
 from .store import Conflict, Link, Page, Rule, Store, Token, User, get_store, new_id, utcnow
 from .taxonomy import CATEGORIES, CONTENT_TYPES
 from .urls import InvalidURL, canonicalize, url_hash
@@ -574,7 +575,9 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
 
     @app.delete("/api/links/{link_id}", status_code=204)
     def delete_link(link_id: int, user: User = Depends(user_dep), st: Store = Depends(db)):
-        st.delete_link(_own(st, user, link_id))
+        link = _own(st, user, link_id)
+        st.delete_link(link)
+        st.remove_link_from_collections(user.id, link.id)
 
     @app.post("/api/links/{link_id}/reprocess", response_model=LinkOut)
     def reprocess(link_id: int, user: User = Depends(user_dep), queue: JobQueue = Depends(q),
@@ -656,6 +659,10 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         st.delete_rule(user.id, kind, value)
         if kind == "site" and old.active:
             learning._vote(st, value, old.category, -1)
+
+    # ---- collections (hand-picked lists, optionally public at /c/<slug>)
+
+    app.include_router(collections_router(user_dep, db, rl, q))
 
     @app.get("/api/meta")
     def meta(request: Request):

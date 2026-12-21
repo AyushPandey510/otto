@@ -11,6 +11,8 @@ export type Route =
   | { name: 'sessions' }
   | { name: 'delete' }
   | { name: 'rules' }
+  | { name: 'collections' }
+  | { name: 'collection'; id: number }
 
 export interface Nav {
   tab: Tab

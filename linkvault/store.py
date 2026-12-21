@@ -18,6 +18,8 @@ Item layout (PK / SK, GSI1PK / GSI1SK):
   Link guard     U#<uid>            LP#<url hash>         (one link per user per page)
   Page           P#<url hash>       PAGE                  GSI1: Q / <due time> while queued
   Rate counter   RL#<key>#<bucket>  RL                                                  TTL
+  Collection     U#<uid>            COL#<id, 16 digits>   (items embedded, in display order)
+  Public slug    CSLUG#<slug>       CSLUG                 (slug -> owner + collection; unique)
 IDs are integers (time in ms * 1000 + random) so the existing clients keep working.
 """
 from __future__ import annotations
@@ -191,12 +193,37 @@ class Link(Model):
     created_at: datetime | None = None
 
 
+@dataclass
+class Collection(Model):
+    """A hand-picked list of a user's links. When `is_public`, anyone can open it at /c/<slug>.
+
+    Items are embedded (bounded by MAX_COLLECTION_ITEMS, far below DynamoDB's 400 KB item limit):
+    {"link_id", "page_key", "url", "caption", "added_at"}. `url` is the canonical page URL, so
+    tracking parameters in what the owner pasted never show publicly. `version` guards edits.
+    """
+    id: int
+    user_id: int
+    title: str
+    slug: str
+    description: str | None = None
+    is_public: bool = False
+    items: list = field(default_factory=list)
+    version: int = 0
+    copies: int = 0               # how many times visitors saved the whole collection
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 def _u(uid: int) -> str:
     return f"U#{uid}"
 
 
 def _link_sk(link_id: int) -> str:
     return f"LINK#{link_id:016d}"
+
+
+def _col_sk(col_id: int) -> str:
+    return f"COL#{col_id:016d}"
 
 
 QUEUED = ("pending", "processing")
@@ -376,9 +403,12 @@ class Store:
         if user is None:
             return
         self.delete_tokens(uid)
+        slugs = [c.slug for c in self.list_collections(uid)]
         keys = [{"PK": i["PK"], "SK": i["SK"]} for i in self._query_all(
             KeyConditionExpression=Key("PK").eq(_u(uid)), ProjectionExpression="PK, SK")]
         with self.t.batch_writer() as bw:
+            for slug in slugs:  # public links stop working with the account
+                bw.delete_item(Key={"PK": f"CSLUG#{slug}", "SK": "CSLUG"})
             for k in keys:
                 bw.delete_item(Key=k)
             bw.delete_item(Key={"PK": f"EMAIL#{user.email}", "SK": "EMAIL"})
@@ -574,6 +604,79 @@ class Store:
             kw["ProjectionExpression"] = projection
         for item in self._query_all(**kw):
             yield Link.from_item(item)
+
+    # ------------------------------------------------------------ collections
+
+    def create_collection(self, c: Collection) -> Collection:
+        """Reserve the slug and write the collection in one transaction. Conflict if the slug is taken."""
+        c.created_at = c.updated_at = c.created_at or utcnow()
+        try:
+            self.client.transact_write_items(TransactItems=[
+                {"Put": {"TableName": self.table_name,
+                         "Item": {"PK": f"CSLUG#{c.slug}", "SK": "CSLUG", "user_id": c.user_id, "collection_id": c.id},
+                         "ConditionExpression": "attribute_not_exists(PK)"}},
+                {"Put": {"TableName": self.table_name,
+                         "Item": {"PK": _u(c.user_id), "SK": _col_sk(c.id), **c.attrs()},
+                         "ConditionExpression": "attribute_not_exists(PK)"}},
+            ])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "TransactionCanceledException":
+                raise Conflict("slug taken") from None
+            raise
+        return c
+
+    def get_collection(self, uid: int, col_id: int) -> Collection | None:
+        return Collection.from_item(self.t.get_item(Key={"PK": _u(uid), "SK": _col_sk(col_id)},
+                                                    ConsistentRead=True).get("Item"))
+
+    def get_collection_by_slug(self, slug: str) -> Collection | None:
+        ref = self.t.get_item(Key={"PK": f"CSLUG#{slug}", "SK": "CSLUG"}).get("Item")
+        if not ref:
+            return None
+        return self.get_collection(int(ref["user_id"]), int(ref["collection_id"]))
+
+    def list_collections(self, uid: int) -> list[Collection]:
+        return [Collection.from_item(i) for i in self._query_all(
+            KeyConditionExpression=Key("PK").eq(_u(uid)) & Key("SK").begins_with("COL#"))]
+
+    def save_collection(self, c: Collection) -> Collection:
+        """Write back an edited collection. Conflict if someone else changed it since it was read."""
+        expected = c.version
+        c.version = expected + 1
+        c.updated_at = utcnow()
+        try:
+            self.t.put_item(Item={"PK": _u(c.user_id), "SK": _col_sk(c.id), **c.attrs()},
+                            ConditionExpression=Attr("version").eq(expected))
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                c.version = expected
+                raise Conflict("collection changed meanwhile") from None
+            raise
+        return c
+
+    def add_collection_copy(self, c: Collection) -> None:
+        self.t.update_item(Key={"PK": _u(c.user_id), "SK": _col_sk(c.id)}, UpdateExpression="ADD copies :one",
+                           ConditionExpression=Attr("PK").exists(), ExpressionAttributeValues={":one": 1})
+
+    def delete_collection(self, c: Collection) -> None:
+        with self.t.batch_writer() as bw:
+            bw.delete_item(Key={"PK": _u(c.user_id), "SK": _col_sk(c.id)})
+            bw.delete_item(Key={"PK": f"CSLUG#{c.slug}", "SK": "CSLUG"})
+
+    def remove_link_from_collections(self, uid: int, link_id: int) -> None:
+        """A deleted link leaves every collection it was in (retries once on a concurrent edit)."""
+        for c in self.list_collections(uid):
+            for _ in range(3):
+                if not any(int(i["link_id"]) == link_id for i in c.items):
+                    break
+                c.items = [i for i in c.items if int(i["link_id"]) != link_id]
+                try:
+                    self.save_collection(c)
+                    break
+                except Conflict:
+                    c = self.get_collection(uid, c.id)
+                    if c is None:
+                        break
 
     # ------------------------------------------------------------ learning from corrections
 

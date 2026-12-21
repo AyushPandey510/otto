@@ -33,7 +33,6 @@ export default function ShelvesPage() {
 
   const list = cats.data ?? []
   const used = list.filter((c) => c.count > 0).sort((a, b) => b.count - a.count)
-  const empty = list.filter((c) => c.count === 0)
   const custom = list.filter((c) => !c.is_default)
 
   return (
@@ -45,14 +44,6 @@ export default function ShelvesPage() {
           <>
             {used.length > 0 ? <div className="shelfgrid">{used.map((c) => <ShelfTile key={c.id} c={c} />)}</div>
               : <div className="banner b-info"><Otto pose="sleep" size={48} />No links on your shelves yet. Save one and watch it land here.</div>}
-            {empty.length > 0 && (
-              <section className="sec">
-                <div className="sech"><h2>Empty shelves</h2></div>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  {empty.map((c) => { const s = shelfLook(c.name); return <span key={c.id} className="chip" style={{ background: s.tint, color: s.ink }}><Icon path={s.icon} size={15} />{s.name}</span> })}
-                </div>
-              </section>
-            )}
             <section className="sec card" style={{ padding: 24 }}>
               <h2 style={{ fontSize: 21 }}>Your own shelves</h2>
               <p className="muted small" style={{ marginBottom: 16 }}>Add a shelf for anything the built-in ones don't cover. You can move links onto it yourself.</p>

@@ -98,6 +98,66 @@ export interface Session {
   current: boolean;
 }
 
+/** A hand-picked list of your links. When public, anyone with `public_url` can open it. */
+export interface Collection {
+  id: number;
+  title: string;
+  description: string | null;
+  /** Fixed at creation, so renaming never breaks a shared link. */
+  slug: string;
+  is_public: boolean;
+  /** The web address to share: <web app>/c/<slug>. Only works while `is_public` is on. */
+  public_url: string;
+  count: number;
+  /** How many people saved the whole collection into their own vault. */
+  copies: number;
+  link_ids: number[];
+  cover_image: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What anyone can see of a link in a public collection: shared page data and the owner's caption,
+ * never the owner's note, own shelf names or read state. `category` is the automatic one. */
+export interface PublicItem {
+  url: string;
+  title: string | null;
+  site_name: string | null;
+  image_url: string | null;
+  summary: string | null;
+  category: string | null;
+  content_type: string | null;
+  tags: string[];
+  reading_minutes: number | null;
+  caption: string | null;
+  status: LinkStatus;
+}
+
+export interface CollectionItem extends PublicItem {
+  link_id: number;
+  added_at: string | null;
+}
+
+export interface CollectionDetail extends Collection {
+  items: CollectionItem[];
+}
+
+export interface PublicCollection {
+  slug: string;
+  title: string;
+  description: string | null;
+  count: number;
+  copies: number;
+  updated_at: string;
+  items: PublicItem[];
+}
+
+export interface CollectionPatch {
+  title?: string;
+  description?: string | null;
+  is_public?: boolean;
+}
+
 export interface LinkQuery {
   q?: string;
   category?: string | null;
@@ -223,6 +283,31 @@ export function createClient({ baseUrl, getToken, onUnauthorized }: ClientOption
     listCategories: () => request<Category[]>("/api/categories"),
     addCategory: (name: string) => request<Category>("/api/categories", { method: "POST", body: { name } }),
     deleteCategory: (id: number) => request<void>(`/api/categories/${id}`, { method: "DELETE" }),
+
+    listCollections: () => request<Collection[]>("/api/collections"),
+    getCollection: (id: number) => request<CollectionDetail>(`/api/collections/${id}`),
+    createCollection: (c: { title: string; description?: string | null; is_public?: boolean; link_ids?: number[] }) =>
+      request<CollectionDetail>("/api/collections", { method: "POST", body: c }),
+    updateCollection: (id: number, patch: CollectionPatch) =>
+      request<CollectionDetail>(`/api/collections/${id}`, { method: "PATCH", body: patch }),
+    deleteCollection: (id: number) => request<void>(`/api/collections/${id}`, { method: "DELETE" }),
+    /** Adding a link that is already there is a no-op. */
+    addToCollection: (id: number, linkId: number, caption?: string | null) =>
+      request<CollectionDetail>(`/api/collections/${id}/items`, { method: "POST", body: { link_id: linkId, caption: caption ?? null } }),
+    removeFromCollection: (id: number, linkId: number) =>
+      request<CollectionDetail>(`/api/collections/${id}/items/${linkId}`, { method: "DELETE" }),
+    /** The public caption shown under the link. Empty or null removes it. */
+    setCaption: (id: number, linkId: number, caption: string | null) =>
+      request<CollectionDetail>(`/api/collections/${id}/items/${linkId}`, { method: "PATCH", body: { caption } }),
+    /** `linkIds` must list every link in the collection once, in the new order. */
+    reorderCollection: (id: number, linkIds: number[]) =>
+      request<CollectionDetail>(`/api/collections/${id}/order`, { method: "PUT", body: { link_ids: linkIds } }),
+    /** No sign-in needed. 404 when the collection doesn't exist or isn't public. */
+    getPublicCollection: (slug: string) =>
+      request<PublicCollection>(`/api/public/collections/${encodeURIComponent(slug)}`, { auth: false }),
+    /** Copy every link of a public collection into your vault. */
+    savePublicCollection: (slug: string) =>
+      request<{ saved: number; already: number }>(`/api/public/collections/${encodeURIComponent(slug)}/save`, { method: "POST" }),
 
     listRules: () => request<Rule[]>("/api/rules"),
     /** Creates or replaces a rule. `value` is a site (any URL or host works) or a keyword. */
