@@ -107,6 +107,7 @@ class PublicCollection(BaseModel):
     slug: str
     title: str
     description: str | None
+    owner_name: str | None = None   # the name the owner chose to be called, if any (never the email)
     count: int
     copies: int
     updated_at: datetime
@@ -301,7 +302,9 @@ def make_router(user_dep, db, rl, q) -> APIRouter:
                     st: Store = Depends(db)):
         c = public(request, limiter, st, slug)
         pages = st.get_pages([i["page_key"] for i in c.items])
-        return PublicCollection(slug=c.slug, title=c.title, description=c.description, count=len(c.items),
+        owner = st.get_user(c.user_id)
+        return PublicCollection(slug=c.slug, title=c.title, description=c.description,
+                                owner_name=owner.name if owner else None, count=len(c.items),
                                 copies=c.copies, updated_at=c.updated_at or c.created_at or utcnow(),
                                 items=[PublicItem(**_item_out(i, pages.get(i["page_key"]))) for i in c.items])
 

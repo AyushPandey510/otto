@@ -1,5 +1,5 @@
 name: CI
-
+ 
 on:
   push:
     branches: [main]
@@ -7,17 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy to AWS (prod stack) after the checks pass
+        description: Deploy to AWS (linkvault-dev) after the checks pass
         type: boolean
-        default: false
-
+        default: true
+ 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
+  # Never cancel a run on main: stopping mid-deploy leaves CloudFormation half-updated.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+ 
 permissions:
   contents: read
-
+ 
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -30,7 +31,7 @@ jobs:
         run: ruff check linkvault tests
       - name: Tests (DynamoDB/SQS mocked with moto)
         run: pytest -q
-
+ 
   infra:
     runs-on: ubuntu-latest
     steps:
@@ -52,7 +53,7 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
+ 
   web:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/web } }
@@ -63,7 +64,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-
+ 
   mobile:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/mobile } }
@@ -74,27 +75,49 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npx tsc --noEmit
-
-  # Manual only. Needs repo secret AWS_DEPLOY_ROLE_ARN (an IAM role trusting GitHub OIDC) and a
-  # filled-in samconfig.toml / parameter overrides (domain, certificate, secret ARN, sender).
+ 
+  # Manual only: Actions tab → CI → Run workflow (branch main, tick "Deploy") deploys the dev
+  # stack (linkvault-dev, ap-south-1) once the checks pass. Pushes only run the checks.
+  # One-time setup: deploy infra/github-oidc.yaml, then add these in GitHub → Settings →
+  # Secrets and variables → Actions:
+  #   secrets:   AWS_DEPLOY_ROLE_ARN, LINKVAULT_ORIGIN_SECRET, LINKVAULT_GOOGLE_CLIENT_ID
+  #   variables: USE_CLOUDFRONT = true   (only once CloudFront works; publishes the web app too)
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy
-    needs: [backend, infra, web]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deploy
+    needs: [backend, infra, web, mobile]
     runs-on: ubuntu-latest
-    environment: production
+    environment: dev
+    concurrency: { group: deploy-dev, cancel-in-progress: false }
     permissions: { id-token: write, contents: read }
+    env:
+      SAM_CLI_TELEMETRY: "0"
+      USE_CLOUDFRONT: ${{ vars.USE_CLOUDFRONT || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
-        with: { role-to-assume: "${{ secrets.AWS_DEPLOY_ROLE_ARN }}", aws-region: us-east-1 }
+        with: { role-to-assume: "${{ secrets.AWS_DEPLOY_ROLE_ARN }}", aws-region: ap-south-1 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v3      # lets the x86 runner build the arm64 Lambda image
       - run: pip install aws-sam-cli
-      - name: Deploy backend
+      - name: Build and deploy backend
         working-directory: infra
-        run: sam build && sam deploy --no-confirm-changeset --no-fail-on-empty-changeset
+        run: |
+          sam build
+          sam deploy --config-env dev --no-confirm-changeset --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              Stage=dev MailProvider=log UseCloudFront=$USE_CLOUDFRONT \
+              "OriginSecret=${{ secrets.LINKVAULT_ORIGIN_SECRET }}" \
+              "GoogleClientId=${{ secrets.LINKVAULT_GOOGLE_CLIENT_ID }}"
+      - uses: actions/setup-node@v4
+        if: env.USE_CLOUDFRONT == 'true'
+        with: { node-version: 22, cache: npm, cache-dependency-path: apps/web/package-lock.json }
       - name: Publish web app
-        run: infra/deploy-web.sh linkvault-prod
+        if: env.USE_CLOUDFRONT == 'true'
+        run: infra/deploy-web.sh linkvault-dev
+      - name: Smoke test the live API
+        run: |
+          API=$(aws cloudformation describe-stacks --stack-name linkvault-dev \
+                  --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          curl -fsS "$API/api/meta" >/dev/null && echo "API OK: $API"
+ 

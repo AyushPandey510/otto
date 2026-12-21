@@ -71,6 +71,12 @@ export default function PublicCollectionPage({ loggedIn }: { loggedIn: boolean }
               <span className="chip" style={{ background: 'var(--lag-soft)', color: 'var(--lag)', alignSelf: 'flex-start' }}><Icon name="globe" size={14} />Public collection</span>
               <h1 style={{ fontSize: 34, overflowWrap: 'anywhere' }}>{q.data.title}</h1>
               {q.data.description && <p className="muted" style={{ fontSize: 17, whiteSpace: 'pre-line' }}>{q.data.description}</p>}
+              {q.data.owner_name && (
+                <div className="row" style={{ gap: 10 }}>
+                  <span className="avatar" aria-hidden>{q.data.owner_name[0].toUpperCase()}</span>
+                  <span>Collected by <b>{q.data.owner_name}</b></span>
+                </div>
+              )}
               <p className="small muted">{q.data.count} {q.data.count === 1 ? 'link' : 'links'} · updated {timeAgo(q.data.updated_at)}{q.data.copies > 0 ? ` · saved by ${q.data.copies} ${q.data.copies === 1 ? 'person' : 'people'}` : ''}</p>
               {q.data.count > 0 && (loggedIn
                 ? <button className="btn btn-p" style={{ alignSelf: 'flex-start' }} disabled={busyAll} onClick={saveAll}><Icon name="down" size={18} />{busyAll ? 'Saving…' : 'Save all to my vault'}</button>
@@ -108,7 +114,7 @@ export default function PublicCollectionPage({ loggedIn }: { loggedIn: boolean }
               </div>
             )}
             <p className="xs muted" style={{ marginTop: 32, textAlign: 'center' }}>
-              Collected by a LinkVault user. Links lead to other sites; LinkVault doesn’t check them.
+              {q.data.owner_name ? `Collected by ${q.data.owner_name}` : 'Collected by a LinkVault user'} on LinkVault. Links lead to other sites; LinkVault doesn’t check them.
             </p>
           </>
         )}

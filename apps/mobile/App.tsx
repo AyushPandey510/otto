@@ -108,12 +108,13 @@ function Main({ onboarding, endOnboarding }: { onboarding: boolean; endOnboardin
             : top.name === 'delete' ? <DeleteAccountScreen />
             : top.name === 'rules' ? <RulesScreen />
             : top.name === 'collections' ? <CollectionsScreen />
+            : top.name === 'shelves' ? <ShelvesScreen />
             : top.name === 'collection' ? <CollectionScreen key={`c${top.id}`} id={top.id} />
             : <ImportScreen />
         ) : (
           <>
             <SafeAreaView edges={online ? ['top'] : []} style={{ flex: 1 }}>
-              {tab === 'home' ? <HomeScreen /> : tab === 'shelves' ? <ShelvesScreen /> : tab === 'search' ? <SearchScreen /> : <SettingsScreen />}
+              {tab === 'home' ? <HomeScreen /> : tab === 'share' ? <CollectionsScreen tab /> : tab === 'search' ? <SearchScreen /> : <SettingsScreen />}
             </SafeAreaView>
             <TabBar />
           </>

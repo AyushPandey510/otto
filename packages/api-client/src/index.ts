@@ -66,6 +66,8 @@ export interface Category {
 export interface Me {
   id: number;
   email: string;
+  /** What the user asked to be called (they type it). Shown on their public collections. */
+  name?: string | null;
   created_at?: string;
   /** False for accounts that only sign in with Google (no password set yet). */
   has_password?: boolean;
@@ -146,6 +148,8 @@ export interface PublicCollection {
   slug: string;
   title: string;
   description: string | null;
+  /** The owner's chosen name, if they set one. Never their email. */
+  owner_name: string | null;
   count: number;
   copies: number;
   updated_at: string;
@@ -247,14 +251,16 @@ export function createClient({ baseUrl, getToken, onUnauthorized }: ClientOption
 
   return {
     meta: () => request<Meta>("/api/meta", { auth: false }),
-    signup: (email: string, password: string) =>
-      request<AuthResult>("/api/auth/signup", { method: "POST", body: { email, password }, auth: false }),
+    signup: (email: string, password: string, name?: string | null) =>
+      request<AuthResult>("/api/auth/signup", { method: "POST", body: { email, password, name: name ?? null }, auth: false }),
     login: (email: string, password: string) =>
       request<AuthResult>("/api/auth/login", { method: "POST", body: { email, password }, auth: false }),
     /** Exchange the ID token from a Google button for a LinkVault session (signs up on first use). */
     googleSignIn: (idToken: string, label?: string) =>
       request<AuthResult>("/api/auth/google", { method: "POST", body: { id_token: idToken, label: label ?? null }, auth: false }),
     me: () => request<Me>("/api/me"),
+    /** Set the name Otto greets you with (and shows on your public collections). Empty clears it. */
+    updateMe: (patch: { name: string | null }) => request<Me>("/api/me", { method: "PATCH", body: patch }),
     logout: () => request<void>("/api/auth/logout", { method: "POST" }),
     logoutAll: () => request<void>("/api/auth/logout-all", { method: "POST" }),
     listSessions: () => request<Session[]>("/api/auth/sessions"),

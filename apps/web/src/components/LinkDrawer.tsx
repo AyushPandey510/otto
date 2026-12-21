@@ -12,6 +12,7 @@ import { Icon } from './Icon'
 import { Otto } from './Otto'
 import { ProcessingSteps, needsCheck } from './LinkCard'
 import { ShelfQuestion, WhyBox, WhyButton, useFileLink } from './FileLink'
+import { useShareDialog } from './ShareDialog'
 import { readTime } from '../lib/filing'
 import { useToast } from './Toasts'
 import { Favicon, ShelfChip, Skel } from './ui'
@@ -70,6 +71,7 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
   const [tag, setTag] = useState('')
   const [why, setWhy] = useState(false)
   const file = useFileLink()
+  const share = useShareDialog()
   useEffect(() => setNote(l.note ?? ''), [l.id, l.note])
 
   const patch = (pt: Parameters<typeof api.updateLink>[1], msg?: string) =>
@@ -104,6 +106,7 @@ function Details({ l, onClose }: { l: Link; onClose: () => void }) {
           <a className="btn btn-p" href={l.url} target="_blank" rel="noreferrer" onClick={() => !l.is_read && patch({ is_read: true })}>
             <Icon name="ext" size={18} />Open original
           </a>
+          <button className="btn btn-share" onClick={() => share(l)}><Icon name="globe" size={18} />Share</button>
           <button className="btn" onClick={() => patch({ is_read: !l.is_read }, l.is_read ? 'Marked as not opened.' : 'Marked as opened.')}>
             <Icon name={l.is_read ? 'eye' : 'check'} size={18} />{l.is_read ? 'Mark not opened' : 'Mark opened'}
           </button>

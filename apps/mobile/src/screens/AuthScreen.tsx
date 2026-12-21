@@ -14,6 +14,7 @@ import { C } from '../theme'
 /** M02: sign up / log in, with inline errors that say what to do next. */
 export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { initial: 'signup' | 'login'; onBack: () => void; onSignedUp: (email: string) => void; onForgot: (email: string) => void }) {
   const [mode, setMode] = useState(initial)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [show, setShow] = useState(false)
@@ -50,7 +51,7 @@ export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { 
     if (!pw) return setErr({ field: 'pw', text: 'Enter your password.' })
     setErr(null); setBusy(true)
     try {
-      const r = signup ? await api.signup(email.trim(), pw) : await api.login(email.trim(), pw)
+      const r = signup ? await api.signup(email.trim(), pw, name.trim() || null) : await api.login(email.trim(), pw)
       if (signup) onSignedUp(r.email)
       await tokenStore.set(r.token, r.email)
     } catch (e) {
@@ -79,6 +80,13 @@ export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { 
             <GoogleButton title={signup ? 'Sign up with Google' : 'Sign in with Google'} busy={gBusy} onPress={google} />
             <OrDivider />
           </>}
+          {signup && (
+            <View style={{ gap: 6 }}>
+              <T w={600} size={14} nativeID="l-name">Your name</T>
+              <Input accessibilityLabelledBy="l-name" value={name} onChangeText={setName} placeholder="What should Otto call you?" autoComplete="given-name" textContentType="givenName" maxLength={50} returnKeyType="next" />
+              <T size={13} color={C.ink3}>Otto greets you with it. It also shows on collections you make public.</T>
+            </View>
+          )}
           <View style={{ gap: 6 }}>
             <T w={600} size={14} nativeID="l-email">Email</T>
             <Input accessibilityLabelledBy="l-email" value={email} onChangeText={(v) => { setEmail(v); setErr(null) }} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="emailAddress" invalid={err?.field === 'email'} returnKeyType="next" />

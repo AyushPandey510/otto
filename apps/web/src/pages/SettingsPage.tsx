@@ -12,6 +12,8 @@ import { Switch } from '../components/ui'
 import { firstUrlAll } from '../lib/urls'
 import { parseTime } from '../lib/format'
 import { prefs } from '../lib/store'
+import { useMe, useSetName } from '../hooks'
+import { useEffect } from 'react'
 
 export default function SettingsPage() {
   const p = prefs.use()
@@ -20,6 +22,7 @@ export default function SettingsPage() {
     <>
       <div className="ph"><div><h1>Settings</h1><p className="muted">Make LinkVault feel like yours.</p></div></div>
       <div className="stack" style={{ gap: 20, maxWidth: 760 }}>
+        <ProfileCard />
         <section className="card" style={{ padding: '8px 24px' }} aria-labelledby="s-look">
           <h2 id="s-look" style={{ fontSize: 20, padding: '16px 0 4px' }}>Look and feel</h2>
           <div className="setrow">
@@ -141,6 +144,35 @@ function ImportExport() {
         <div className="grow" style={{ minWidth: 220 }}><b>Export everything</b><p className="small muted">Your links are yours. Take them anywhere.</p></div>
         <button className="btn" disabled={busy} onClick={() => exportAs('html')}><Icon name="up" size={18} />Bookmarks file</button>
         <button className="btn" disabled={busy} onClick={() => exportAs('json')}><Icon name="up" size={18} />JSON</button>
+      </div>
+    </section>
+  )
+}
+
+function ProfileCard() {
+  const me = useMe()
+  const setName = useSetName()
+  const toast = useToast()
+  const [v, setV] = useState('')
+  useEffect(() => setV(me.data?.name ?? ''), [me.data?.name])
+  const save = () => {
+    if (v.trim() === (me.data?.name ?? '')) return
+    setName.mutate(v.trim() || null, {
+      onSuccess: (m) => toast({ text: m.name ? `Otto will call you ${m.name}.` : 'Name removed.', tone: 'ok' }),
+      onError: (e) => toast({ text: `Couldn't save it: ${(e as Error).message}`, tone: 'err' }),
+    })
+  }
+  return (
+    <section className="card row wrap" style={{ padding: 24, gap: 18, alignItems: 'center' }} aria-labelledby="s-you">
+      <Otto pose="wave" size={72} />
+      <div className="grow stack" style={{ gap: 8, minWidth: 240 }}>
+        <h2 id="s-you" style={{ fontSize: 20 }}>Your name</h2>
+        <div className="row" style={{ gap: 8 }}>
+          <input className="input grow" style={{ height: 44 }} maxLength={50} placeholder="What should Otto call you?" aria-labelledby="s-you"
+            value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+          <button className="btn" disabled={setName.isPending || v.trim() === (me.data?.name ?? '')} onClick={save}>Save</button>
+        </div>
+        <p className="xs muted">Otto greets you with it, and it shows as "Collected by …" on collections you make public. Your email never does.</p>
       </div>
     </section>
   )

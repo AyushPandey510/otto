@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { Link as RL, useNavigate } from 'react-router-dom'
+import { Link as RL, useNavigate, useSearchParams } from 'react-router-dom'
+import { Otto } from '../components/Otto'
 import type { Collection } from '@linkvault/api-client'
 import { Icon } from '../components/Icon'
 import { useToast } from '../components/Toasts'
@@ -9,16 +10,25 @@ import { timeAgo } from '../lib/format'
 
 export default function CollectionsPage() {
   const cols = useCollections()
-  const [creating, setCreating] = useState(false)
+  const [sp, setSp] = useSearchParams()
+  // ?new=1 (from "New public collection" anywhere in the app) opens the dialog with Public on.
+  const [creating, setCreating] = useState(sp.get('new') === '1')
+  const close = () => { setCreating(false); if (sp.get('new')) { const n = new URLSearchParams(sp); n.delete('new'); setSp(n, { replace: true }) } }
 
   return (
     <>
-      <div className="ph">
-        <div>
-          <h1>Collections</h1>
-          <p className="muted">Hand-pick links into a list. Keep it to yourself, or make it public and share one link with anyone.</p>
+      <section className="hero" style={{ marginBottom: 18 }}>
+        <Otto pose="wave" size={110} bob />
+        <div className="grow" style={{ minWidth: 240 }}>
+          <h1>Shared collections</h1>
+          <p style={{ color: 'var(--ink2)' }}>Your best links, one link to share. Anyone can open a public collection, no account needed.</p>
         </div>
-        <button className="btn btn-p" onClick={() => setCreating(true)}><Icon name="plus" size={20} />New collection</button>
+        <button className="btn btn-p" onClick={() => setCreating(true)}><Icon name="globe" size={20} />New public collection</button>
+      </section>
+      <div className="steps3" aria-label="How sharing works">
+        <div><span className="n">1</span><span className="small"><b>Collect.</b> Open any link and tap <b>Share</b>, or start a collection here.</span></div>
+        <div><span className="n">2</span><span className="small"><b>Go public.</b> Flip the switch. Your notes and shelves stay private.</span></div>
+        <div><span className="n">3</span><span className="small"><b>Send one link.</b> Friends see summaries and can save links to their own vault.</span></div>
       </div>
       {cols.isPending ? <Delayed><div className="colgrid">{[1, 2, 3].map((i) => <Skel key={i} h={168} r={20} />)}</div></Delayed>
         : cols.isError ? <ErrorState error={cols.error} onRetry={() => cols.refetch()} />
@@ -28,7 +38,7 @@ export default function CollectionsPage() {
             Group links for a project, a trip or a "best of" list. Open any link and choose Add to collection, or start one here.
           </Empty>
         ) : <div className="colgrid">{cols.data.map((c) => <CollectionTile key={c.id} c={c} />)}</div>}
-      {creating && <NewCollectionDialog onClose={() => setCreating(false)} />}
+      {creating && <NewCollectionDialog onClose={close} initialPublic />}
     </>
   )
 }
@@ -57,13 +67,13 @@ export function VisibilityChip({ pub }: { pub: boolean }) {
 }
 
 /** Create a collection. `linkId` adds that link right away (from a link's details). */
-export function NewCollectionDialog({ onClose, linkId, onCreated }: { onClose: () => void; linkId?: number; onCreated?: (c: Collection) => void }) {
+export function NewCollectionDialog({ onClose, linkId, onCreated, initialPublic = false }: { onClose: () => void; linkId?: number; onCreated?: (c: Collection) => void; initialPublic?: boolean }) {
   const { create } = useCollectionMutations()
   const toast = useToast()
   const nav = useNavigate()
   const [title, setTitle] = useState('')
   const [desc, setDesc] = useState('')
-  const [pub, setPub] = useState(false)
+  const [pub, setPub] = useState(initialPublic)
   const [err, setErr] = useState('')
 
   async function submit(e: FormEvent) {

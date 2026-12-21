@@ -36,6 +36,12 @@ export function useMe() {
   return useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000, placeholderData: tokenStore.email() ? { id: 0, email: tokenStore.email() } : undefined })
 }
 
+/** Set the name Otto calls you (shown on your public collections too). */
+export function useSetName() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (name: string | null) => api.updateMe({ name }), onSuccess: (me) => qc.setQueryData(['me'], me) })
+}
+
 export function useLinkMutations() {
   const qc = useQueryClient()
   const refresh = () => {

@@ -108,6 +108,9 @@ class User(Model):
     google_sub: str | None = None       # linked Google account id
     # True once the owner proved they read this inbox (Google said so, or they used a reset link).
     email_verified: bool = False
+    # What the user asked to be called (they type it; never taken from the email or Google).
+    # Shown in greetings and as "Collected by <name>" on their public collections.
+    name: str | None = None
 
 
 @dataclass
@@ -336,9 +339,9 @@ class Store:
     # ------------------------------------------------------------ users
 
     def create_user(self, email: str, password_hash: str | None, default_categories: list[str],
-                    google_sub: str | None = None) -> User:
+                    google_sub: str | None = None, name: str | None = None) -> User:
         user = User(id=new_id(), email=email, password_hash=password_hash, created_at=utcnow(),
-                    google_sub=google_sub, email_verified=google_sub is not None)
+                    google_sub=google_sub, email_verified=google_sub is not None, name=name)
         items = [
             {"Put": {"TableName": self.table_name, "Item": {"PK": f"EMAIL#{email}", "SK": "EMAIL", "user_id": user.id},
                      "ConditionExpression": "attribute_not_exists(PK)"}},

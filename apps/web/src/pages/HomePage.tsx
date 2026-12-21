@@ -1,13 +1,16 @@
-import { Link as RL } from 'react-router-dom'
+import { Link as RL, useNavigate } from 'react-router-dom'
 import { isProcessing, type Link } from '@linkvault/api-client'
 import { Bookmarklet } from '../components/Bookmarklet'
 import { Icon } from '../components/Icon'
 import { LinkCard, LinkList, useOpenLink, ViewToggle } from '../components/LinkCard'
 import { Otto } from '../components/Otto'
 import { useSaveDialog } from '../components/SaveDialog'
-import { ShelfTile } from '../components/ShelfTile'
+import { useToast } from '../components/Toasts'
+import { CollectionTile } from './CollectionsPage'
+import type { Collection } from '@linkvault/api-client'
+import { useState, type FormEvent } from 'react'
 import { CardSkeletons, ErrorState, Favicon, ShelfChip, Skel, Delayed } from '../components/ui'
-import { useCategories, useLinks, useMe } from '../hooks'
+import { useCategories, useCollections, useLinks, useMe, useSetName } from '../hooks'
 import { ageMs, greeting, siteOf, timeAgo } from '../lib/format'
 import { prefs } from '../lib/store'
 
@@ -18,6 +21,7 @@ export default function HomePage() {
   const links = useLinks({}, 60)
   const cats = useCategories()
   const me = useMe()
+  const cols = useCollections()
   const p = prefs.use()
   const openSave = useSaveDialog()
 
@@ -30,8 +34,8 @@ export default function HomePage() {
   if (links.isError) return <ErrorState title="Couldn't load your vault" error={links.error} onRetry={() => links.refetch()} />
 
   const items = links.items
-  const raw = me.data?.email?.split('@')[0].split(/[._+\-\d]/)[0] ?? ''
-  const name = raw.length > 1 ? raw[0].toUpperCase() + raw.slice(1) : undefined
+  // Only the name people typed themselves; never guessed from the email.
+  const name = me.data?.name ?? undefined
   if (!items.length) return <Welcome name={name} onSave={() => openSave()} />
 
   const working = items.filter((l) => isProcessing(l) || l.status === 'failed')
@@ -40,22 +44,25 @@ export default function HomePage() {
   const hidden = p.todayHidden.day === today() ? p.todayHidden.ids : []
   const picks = ready.filter((l) => !l.is_read && ageMs(l.created_at) > 2 * DAY && !hidden.includes(l.id))
     .sort((a, b) => a.id - b.id).slice(0, 3)
-  const shelves = (cats.data ?? []).filter((c) => c.count > 0).sort((a, b) => b.count - a.count)
+  const pubCols = (cols.data ?? []).filter((c) => c.is_public)
   const recent = ready.slice(0, 12)
 
   return (
     <>
-      <section className="hello" style={{ marginTop: 12, flexWrap: 'wrap' }}>
-        <Otto pose={working.some(isProcessing) ? 'read' : 'pebble'} size={88} />
+      <section className="hero">
+        <Otto pose={working.some(isProcessing) ? 'read' : 'wave'} size={132} bob />
         <div className="grow" style={{ minWidth: 220 }}>
-          <h1 style={{ fontSize: 28 }}>{greeting()}{name ? `, ${name}` : ''}!</h1>
-          <p className="muted">{week ? `You saved ${week} ${week === 1 ? 'link' : 'links'} this week.` : 'Nothing saved this week yet.'} {working.some(isProcessing) ? 'Otto is reading the newest ones.' : 'Everything is on a shelf.'}</p>
+          <h1>{greeting()}{name ? `, ${name}` : ''}!</h1>
+          <p style={{ color: 'var(--ink2)' }}>{week ? `You saved ${week} ${week === 1 ? 'link' : 'links'} this week.` : 'Nothing saved this week yet.'} {working.some(isProcessing) ? 'Otto is reading the newest ones.' : 'Otto has read and filed everything.'}</p>
+          {me.data && !me.data.name && <NameBox />}
         </div>
         <div className="row" style={{ gap: 0 }}>
           <div className="stat"><b>{cats.data?.reduce((n, c) => n + c.count, 0) ?? items.length}</b><span className="xs muted">links saved</span></div>
-          <div className="stat"><b>{shelves.length}</b><span className="xs muted">shelves in use</span></div>
+          <div className="stat"><b>{pubCols.length}</b><span className="xs muted">shared publicly</span></div>
         </div>
       </section>
+
+      <SharedSection cols={cols.data ?? []} />
 
       {working.length > 0 && (
         <section className="sec" aria-labelledby="h-working">
@@ -70,13 +77,6 @@ export default function HomePage() {
             <div><h2 id="h-today">3 for today</h2><p className="small muted">Things you saved a while ago and haven't opened yet.</p></div>
           </div>
           <div className="grid">{picks.map((l) => <TodayCard key={l.id} l={l} />)}</div>
-        </section>
-      )}
-
-      {shelves.length > 0 && (
-        <section className="sec" aria-labelledby="h-shelves">
-          <div className="sech"><h2 id="h-shelves">Your shelves</h2><RL to="/shelves" className="small" style={{ fontWeight: 600 }}>All shelves</RL></div>
-          <div className="hscroll">{shelves.map((c) => <ShelfTile key={c.id} c={c} compact />)}</div>
         </section>
       )}
 
@@ -120,5 +120,48 @@ function Welcome({ name, onSave }: { name?: string; onSave: () => void }) {
         <div className="card stack" style={{ padding: 20, gap: 10 }}><Icon name="phone" size={24} color="var(--lag)" /><b>From your phone</b><p className="small muted">Add LinkVault to your home screen, then share links to it from any app.</p></div>
       </div>
     </div>
+  )
+}
+
+/** "What should Otto call you?" for people who haven't given a name yet. */
+export function NameBox() {
+  const [v, setV] = useState('')
+  const setName = useSetName()
+  const toast = useToast()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!v.trim()) return
+    setName.mutate(v.trim(), { onSuccess: (me) => toast({ text: `Nice to meet you, ${me.name}!`, tone: 'ok' }), onError: (er) => toast({ text: `Couldn't save it: ${(er as Error).message}`, tone: 'err' }) })
+  }
+  return (
+    <form className="namebox" onSubmit={submit}>
+      <label htmlFor="hello-name" className="sr">Your name</label>
+      <input id="hello-name" className="input grow" placeholder="What should Otto call you?" maxLength={50} value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn btn-sm" disabled={setName.isPending || !v.trim()}>Save</button>
+    </form>
+  )
+}
+
+function SharedSection({ cols }: { cols: Collection[] }) {
+  const nav = useNavigate()
+  const pub = cols.filter((c) => c.is_public)
+  if (!pub.length) return (
+    <section className="sec sharehero" aria-labelledby="h-share">
+      <Otto pose="pebble" size={96} bob />
+      <div className="grow" style={{ minWidth: 220 }}>
+        <h2 id="h-share" style={{ fontSize: 22 }}>Share your best links with anyone</h2>
+        <p className="muted">Pick links into a collection, make it public, and send one link. Friends can open it without an account and save what they like.</p>
+      </div>
+      <button className="btn btn-p" onClick={() => nav('/collections?new=1')}><Icon name="globe" size={18} />Make a public collection</button>
+    </section>
+  )
+  return (
+    <section className="sec" aria-labelledby="h-share">
+      <div className="sech">
+        <h2 id="h-share">Shared with the world</h2>
+        <div className="row"><button className="btn btn-sm btn-share" onClick={() => nav('/collections?new=1')}><Icon name="plus" size={16} />New</button><RL to="/collections" className="btn btn-sm">All collections</RL></div>
+      </div>
+      <div className="colgrid">{pub.slice(0, 4).map((c) => <CollectionTile key={c.id} c={c} />)}</div>
+    </section>
   )
 }

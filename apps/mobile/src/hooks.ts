@@ -29,6 +29,17 @@ export function useLink(id: number | null) {
   })
 }
 
+export const useMe = () => useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
+
+/** Set the name Otto calls you (also shown on your public collections). */
+export function useSetName() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (name: string | null) => api.updateMe({ name }), onSuccess: (me) => qc.setQueryData(['me'], me) })
+}
+
+/** Space the floating tab bar takes at the bottom of tab screens. */
+export const TAB_SPACE = 120
+
 export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: api.listCategories })
 
 export function useLinkMutations() {

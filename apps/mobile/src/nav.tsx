@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 
 // A small navigator: four tabs plus a stack of pushed screens. Android back pops the stack.
-export type Tab = 'home' | 'shelves' | 'search' | 'me'
+export type Tab = 'home' | 'share' | 'search' | 'me'
 export type Route =
   | { name: 'shelf'; shelf: string }
   | { name: 'list'; kind: 'all' | 'unread' | 'videos' }
@@ -12,6 +12,7 @@ export type Route =
   | { name: 'delete' }
   | { name: 'rules' }
   | { name: 'collections' }
+  | { name: 'shelves' }
   | { name: 'collection'; id: number }
 
 export interface Nav {

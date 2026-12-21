@@ -11,7 +11,7 @@ import { readTime } from '../lib/filing'
 import { Otto, OttoHead } from '../components/Otto'
 import { ShelfPicker } from '../components/Sheet'
 import { useToast } from '../components/Toast'
-import { LinkCollections } from './CollectionsScreen'
+import { LinkCollections, ShareLinkSheet } from './CollectionsScreen'
 import { Banner, Button, Empty, Favicon, IconButton, Input, ShelfChip, ShelfIcon, Skel, T, Tag } from '../components/ui'
 import { useCategories, useLink, useLinkMutations } from '../hooks'
 import { shelfLook } from '../lib/cats'
@@ -34,6 +34,7 @@ export default function LinkDetailScreen({ id }: { id: number }) {
   const insets = useSafeAreaInsets()
   const [picker, setPicker] = useState(false)
   const [note, setNote] = useState('')
+  const [sharing, setSharing] = useState(false)
   const [tag, setTag] = useState('')
   const [imgOk, setImgOk] = useState(true)
   const [why, setWhy] = useState(false)
@@ -90,7 +91,11 @@ export default function LinkDetailScreen({ id }: { id: number }) {
         </View>
         <T head size={24} accessibilityRole="header">{l.title || l.url}</T>
         {l.author ? <T size={13} color={C.ink2} style={{ marginTop: -8 }}>by {l.author}</T> : null}
-        <Button kind="primary" icon="ext" title="Open original" onPress={open} />
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button kind="primary" icon="ext" title="Open original" onPress={open} style={{ flex: 1 }} />
+          <Button kind="share" icon="globe" title="Share" onPress={() => setSharing(true)} style={{ flex: 1 }} />
+        </View>
+        <ShareLinkSheet visible={sharing} onClose={() => setSharing(false)} link={l} />
 
         {proc ? (
           <View style={[st.box, { gap: 12 }]}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Otto pose="read" size={48} /><T w={700} size={15}>Otto is reading this page…</T></View><ProcessingSteps link={l} /></View>

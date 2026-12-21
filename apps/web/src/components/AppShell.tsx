@@ -2,11 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { firstUrl } from '@linkvault/api-client'
-import { useCategories, useMe } from '../hooks'
+import { useCategories, useCollections, useMe } from '../hooks'
 import { shelfLook, shelfPath } from '../lib/cats'
 import { flushOutbox, useOnline, useOutbox } from '../lib/offline'
 import { prefs } from '../lib/store'
-import { Bookmarklet } from './Bookmarklet'
 import { Icon, type IconName } from './Icon'
 import { LinkDrawer } from './LinkDrawer'
 import { Logo, Otto } from './Otto'
@@ -86,41 +85,49 @@ function NavItem({ to, icon, children, count, end }: { to: string; icon: IconNam
 
 function Sidebar({ open }: { open: boolean }) {
   const cats = useCategories()
+  const cols = useCollections()
+  const nav = useNavigate()
   const { pinned } = prefs.use()
-  const list = [...(cats.data ?? [])].sort((a, b) =>
+  const [shelvesOpen, setShelvesOpen] = useState(false)
+  // Only shelves that hold links, and they stay folded away: collections and sharing come first.
+  const shelves = [...(cats.data ?? [])].filter((c) => c.count > 0).sort((a, b) =>
     (pinned.includes(b.name) ? 1 : 0) - (pinned.includes(a.name) ? 1 : 0) || b.count - a.count)
-  // Only shelves that hold links; empty ones stay out of the way (still pickable in a link's details).
-  const shown = list.filter((c) => c.count > 0)
   const total = cats.data?.reduce((n, c) => n + c.count, 0)
+  const pub = (cols.data ?? []).filter((c) => c.is_public).length
 
   return (
     <nav className={`side${open ? ' open' : ''}`} aria-label="Main">
       <div style={{ padding: '4px 10px 18px' }}><Logo /></div>
       <NavItem to="/" icon="home" end>Home</NavItem>
       <NavItem to="/all" icon="inbox" count={total}>All links</NavItem>
-      <NavItem to="/unread" icon="clock">Not opened yet</NavItem>
-      <NavItem to="/videos" icon="video">Videos</NavItem>
-      <NavItem to="/collections" icon="stack">Collections</NavItem>
+      <NavItem to="/collections" icon="globe" count={pub || undefined}>Shared collections</NavItem>
 
-      <div className="navhead"><span>Shelves</span><NavLink to="/shelves" className="xs" style={{ fontWeight: 600 }}>Manage</NavLink></div>
-      {cats.isPending && <div className="stack" style={{ gap: 8, padding: '0 12px' }}>{[1, 2, 3, 4].map((i) => <div key={i} className="skel" style={{ height: 22 }} />)}</div>}
-      {shown.map((c) => {
-        const s = shelfLook(c.name)
-        return (
-          <NavLink key={c.id} to={shelfPath(c.name)} className={({ isActive }) => `nav${isActive ? ' active' : ''}`} title={c.name}>
-            <span style={{ width: 28, height: 28, borderRadius: 9, background: s.tint, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><ShelfIcon name={c.name} size={16} /></span>
-            <span className="clamp2" style={{ WebkitLineClamp: 1 }}>{s.short}</span>
-            <span className="count">{c.count}</span>
-          </NavLink>
-        )
-      })}
-      {cats.data && shown.length === 0 && <p className="xs muted" style={{ padding: '0 12px' }}>Shelves fill up as you save links.</p>}
+      <button className="navhead navtoggle" aria-expanded={shelvesOpen} onClick={() => setShelvesOpen(!shelvesOpen)}>
+        <span>Shelves</span><Icon name={shelvesOpen ? 'up' : 'chevd'} size={16} />
+      </button>
+      {shelvesOpen && (
+        <>
+          {shelves.map((c) => {
+            const s = shelfLook(c.name)
+            return (
+              <NavLink key={c.id} to={shelfPath(c.name)} className={({ isActive }) => `nav${isActive ? ' active' : ''}`} title={c.name}>
+                <span style={{ width: 28, height: 28, borderRadius: 9, background: s.tint, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><ShelfIcon name={c.name} size={16} /></span>
+                <span className="clamp2" style={{ WebkitLineClamp: 1 }}>{s.short}</span>
+                <span className="count">{c.count}</span>
+              </NavLink>
+            )
+          })}
+          {cats.data && shelves.length === 0 && <p className="xs muted" style={{ padding: '0 12px' }}>Shelves fill up as you save links.</p>}
+          <NavLink to="/shelves" className="nav xs" style={{ color: 'var(--ink3)' }}><Icon name="settings" size={16} />Manage shelves</NavLink>
+        </>
+      )}
 
       <div style={{ marginTop: 'auto', paddingTop: 20 }}>
-        <div className="card stack" style={{ padding: 16, gap: 10, marginBottom: 10, boxShadow: 'none', border: '1.5px solid var(--line)' }}>
-          <div className="row" style={{ gap: 8 }}><Otto pose="wave" size={36} /><b className="small">Save from any site</b></div>
-          <p className="xs muted">Drag this to your bookmarks bar, then click it on any page.</p>
-          <Bookmarklet label="Save to LinkVault" />
+        <div className="sidecta">
+          <Otto pose="wave" size={84} bob />
+          <b>Share your best links</b>
+          <p className="xs">Put links in a collection, make it public, and send one link to anyone.</p>
+          <button className="btn btn-sm btn-p" onClick={() => nav('/collections?new=1')}><Icon name="globe" size={16} />New public collection</button>
         </div>
         <NavItem to="/settings" icon="settings">Settings</NavItem>
       </div>
@@ -176,7 +183,7 @@ function TabBar() {
   return (
     <nav className="tabbar" aria-label="Quick">
       <Tab to="/" icon="home" label="Home" end />
-      <Tab to="/shelves" icon="shelves" label="Shelves" />
+      <Tab to="/collections" icon="globe" label="Share" />
       <button className="tab tab-save" aria-label="Save link" onClick={() => openSave()}><Icon name="plus" size={26} sw={2.4} /></button>
       <Tab to="/search" icon="search" label="Search" />
       <Tab to="/settings" icon="settings" label="Settings" />

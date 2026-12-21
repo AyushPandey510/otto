@@ -5,8 +5,10 @@ import { Header } from '../components/Header'
 import { Icon, type IconName } from '../components/Icon'
 import { Otto } from '../components/Otto'
 import { useToast } from '../components/Toast'
-import { T } from '../components/ui'
-import { useCategories } from '../hooks'
+import { Button, Input, T } from '../components/ui'
+import { Sheet } from '../components/Sheet'
+import { useState } from 'react'
+import { TAB_SPACE, useCategories, useSetName } from '../hooks'
 import { prefs } from '../lib/store'
 import { useNav } from '../nav'
 import { C } from '../theme'
@@ -40,6 +42,12 @@ export default function SettingsScreen() {
   const toast = useToast()
   const me = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
   const googleOnly = me.data?.has_password === false
+  const setNameM = useSetName()
+  const [naming, setNaming] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const saveName = () => setNameM.mutate(nameDraft.trim() || null, {
+    onSuccess: (m) => { setNaming(false); toast({ text: m.name ? `Otto will call you ${m.name}.` : 'Name removed.', tone: 'ok' }) },
+    onError: (e) => toast({ text: `Couldn't save it: ${(e as Error).message}`, tone: 'err' }) })
   const setPassword = async () => {
     try {
       await api.requestPasswordReset(tokenStore.email())
@@ -56,7 +64,7 @@ export default function SettingsScreen() {
     <Switch accessibilityLabel={label} value={v} onValueChange={on} trackColor={{ true: C.lag, false: '#C9CEDC' }} thumbColor="#fff" ios_backgroundColor="#C9CEDC" />
   )
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+    <ScrollView contentContainerStyle={{ paddingBottom: TAB_SPACE }}>
       <Header title="You" />
       <View style={{ paddingHorizontal: 20, gap: 14 }}>
         <View style={{ borderRadius: 22, backgroundColor: C.lagSoft, padding: 16, flexDirection: 'row', gap: 14, alignItems: 'center' }}>
@@ -77,6 +85,7 @@ export default function SettingsScreen() {
           <Row icon="eye" label="Bigger text" sub="About 12% larger" right={sw(p.big, (v) => prefs.set({ big: v }), 'Bigger text')} />
         </Group>
         <Group title="Account">
+          <Row icon="user" label="Your name" sub={me.data?.name ? `${me.data.name} · shown on your public collections` : 'Tell Otto what to call you'} onPress={() => { setNameDraft(me.data?.name ?? ''); setNaming(true) }} />
           {me.data?.google && <Row icon="check" label="Signs in with Google" sub={tokenStore.email()} />}
           {googleOnly
             ? <Row icon="lock" label="Set a password" sub="We'll email you a link, so you can also log in without Google" onPress={setPassword} />
@@ -90,6 +99,12 @@ export default function SettingsScreen() {
         </Group>
         <T size={12} color={C.ink3} style={{ textAlign: 'center' }}>LinkVault for {Platform.OS === 'ios' ? 'iPhone' : 'Android'} · early version. Your links are private to you.</T>
       </View>
+      <Sheet visible={naming} onClose={() => setNaming(false)} label="Your name">
+        <T head size={22}>What should Otto call you?</T>
+        <T size={14} color={C.ink2}>Shown in greetings and as "Collected by …" on collections you make public. Your email never is.</T>
+        <Input value={nameDraft} onChangeText={setNameDraft} placeholder="Your name" maxLength={50} autoFocus onSubmitEditing={saveName} accessibilityLabel="Your name" />
+        <Button kind="primary" title="Save" busy={setNameM.isPending} onPress={saveName} />
+      </Sheet>
     </ScrollView>
   )
 }

@@ -17,14 +17,14 @@ export function T({ w = 400, head, size = 16, color = C.ink, style, ...rest }: T
   return <Text {...rest} style={[{ fontFamily: head ? F.head : F[w], fontSize: s, lineHeight: Math.round(s * (head ? 1.2 : 1.45)), color }, style]} />
 }
 
-type BtnKind = 'primary' | 'plain' | 'quiet' | 'danger'
+type BtnKind = 'primary' | 'plain' | 'quiet' | 'danger' | 'share'
 export function Button({ title, kind = 'plain', icon, small, busy, style, ...rest }: PressableProps & { title: string; kind?: BtnKind; icon?: IconName; small?: boolean; busy?: boolean; style?: StyleProp<ViewStyle> }) {
-  const bg = kind === 'primary' ? C.tan : kind === 'quiet' ? 'transparent' : C.card
-  const border = kind === 'primary' ? C.tan : kind === 'quiet' ? 'transparent' : kind === 'danger' ? '#F3C4CA' : C.line
-  const fg = kind === 'danger' ? C.err : C.ink
+  const bg = kind === 'primary' ? C.tan : kind === 'share' ? C.lag : kind === 'quiet' ? 'transparent' : C.card
+  const border = kind === 'primary' ? C.tan : kind === 'share' ? C.lag : kind === 'quiet' ? 'transparent' : kind === 'danger' ? '#F3C4CA' : C.line
+  const fg = kind === 'danger' ? C.err : kind === 'share' ? '#fff' : C.ink
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!rest.disabled, busy }} {...rest}
-      style={({ pressed }) => [s.btn, small && s.btnSm, { backgroundColor: pressed && kind === 'primary' ? C.tanH : pressed ? C.paper : bg, borderColor: border, opacity: rest.disabled ? 0.55 : 1 },
+      style={({ pressed }) => [s.btn, small && s.btnSm, { backgroundColor: pressed && kind === 'primary' ? C.tanH : pressed && kind === 'share' ? '#0F5B67' : pressed ? C.paper : bg, borderColor: border, opacity: rest.disabled ? 0.55 : 1 },
         kind === 'primary' && { borderBottomWidth: 3, borderBottomColor: C.tanShadow }, style]}>
       {busy ? <ActivityIndicator color={C.ink} /> : icon ? <Icon name={icon} size={small ? 16 : 19} color={fg} /> : null}
       <T w={600} size={small ? 14 : 16} color={fg}>{title}</T>

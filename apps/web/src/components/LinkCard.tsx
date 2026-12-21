@@ -8,6 +8,7 @@ import { prefs } from '../lib/store'
 import { ShelfQuestion } from './FileLink'
 import { useLinkMutations } from '../hooks'
 import { Icon } from './Icon'
+import { useShareDialog } from './ShareDialog'
 import { Favicon, ShelfChip, ShelfIcon, Thumb } from './ui'
 
 export function useOpenLink() {
@@ -54,6 +55,7 @@ export function LinkCard({ l }: { l: Link }) {
   const open = useOpenLink()
   const { confirmed } = prefs.use()
   const { reprocess } = useLinkMutations()
+  const share = useShareDialog()
   const title = l.title || siteOf(l)
 
   if (isProcessing(l)) return (
@@ -86,6 +88,7 @@ export function LinkCard({ l }: { l: Link }) {
     <article className="lcard">
       <button className="cardbtn" onClick={() => open(l.id)} aria-label={`Open details for ${title}`} />
       <Thumb category={l.category} image={l.image_url} />
+      <button className="cardshare above" onClick={() => share(l)} aria-label={`Share ${title}`} title="Share"><Icon name="share" size={17} />Share</button>
       <div className="body">
         <div className="row wrap" style={{ gap: 6 }}>
           <ShelfChip name={l.category} />

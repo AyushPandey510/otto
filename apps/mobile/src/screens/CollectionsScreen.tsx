@@ -7,26 +7,34 @@ import { Icon } from '../components/Icon'
 import { Sheet } from '../components/Sheet'
 import { useToast } from '../components/Toast'
 import { Banner, Button, Delayed, Empty, ErrorState, Favicon, FieldError, IconButton, Input, ShelfChip, Skel, T } from '../components/ui'
-import { useCollection, useCollectionMutations, useCollections } from '../hooks'
+import { TAB_SPACE, useCollection, useCollectionMutations, useCollections } from '../hooks'
+import { Otto } from '../components/Otto'
 import { timeAgo } from '../lib/format'
 import { useNav } from '../nav'
 import { C } from '../theme'
 
 /** Your collections: hand-picked lists of links, private or public. */
-export function CollectionsScreen() {
+export function CollectionsScreen({ tab = false }: { tab?: boolean }) {
   const nav = useNav()
   const cols = useCollections()
   const [creating, setCreating] = useState(false)
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={cols.isRefetching} onRefresh={() => { void cols.refetch() }} tintColor={C.lag} />}>
-      <Header back title="Collections" right={<IconButton icon="plus" label="New collection" onPress={() => setCreating(true)} />}
-        sub="Hand-pick links into a list. Make it public to share one link with anyone." />
+    <ScrollView contentContainerStyle={{ paddingBottom: tab ? TAB_SPACE : 40 }} refreshControl={<RefreshControl refreshing={cols.isRefetching} onRefresh={() => { void cols.refetch() }} tintColor={C.lag} />}>
+      <Header back={!tab} title="Share" right={<IconButton icon="plus" label="New collection" onPress={() => setCreating(true)} />} />
       <View style={{ paddingHorizontal: 20, gap: 10 }}>
+        <View style={st.hero}>
+          <Otto pose="wave" size={92} bob />
+          <View style={{ flex: 1, gap: 4 }}>
+            <T head size={20}>Share your best links</T>
+            <T size={13} color={C.ink2}>Make a collection public and send one link. Friends can open it without an account.</T>
+            <Button small kind="primary" icon="globe" title="New public collection" onPress={() => setCreating(true)} style={{ alignSelf: 'flex-start', marginTop: 4 }} />
+          </View>
+        </View>
         {cols.isPending ? <Delayed>{[1, 2, 3].map((i) => <Skel key={i} h={76} r={18} />)}</Delayed>
           : cols.isError ? <ErrorState error={cols.error} onRetry={() => cols.refetch()} />
           : cols.data.length === 0 ? (
             <Empty pose="pebble" title="No collections yet" action={<Button kind="primary" icon="plus" title="Start a collection" onPress={() => setCreating(true)} />}>
-              Group links for a project, a trip or a "best of" list. You can also add a link from its details.
+              Group links for a project, a trip or a "best of" list. Or open any link and tap Share.
             </Empty>
           ) : cols.data.map((c) => (
             <Pressable key={c.id} accessibilityRole="button" accessibilityLabel={`${c.title}, ${c.count} links, ${c.is_public ? 'public' : 'private'}`}
@@ -42,7 +50,7 @@ export function CollectionsScreen() {
             </Pressable>
           ))}
       </View>
-      <NewCollectionSheet visible={creating} onClose={() => setCreating(false)} onCreated={(c) => nav.push({ name: 'collection', id: c.id })} />
+      <NewCollectionSheet visible={creating} initialPublic onClose={() => setCreating(false)} onCreated={(c) => nav.push({ name: 'collection', id: c.id })} />
     </ScrollView>
   )
 }
@@ -57,13 +65,13 @@ function Visibility({ pub }: { pub: boolean }) {
 }
 
 /** Create a collection. `linkId` puts that link in it right away. */
-export function NewCollectionSheet({ visible, onClose, linkId, onCreated }: { visible: boolean; onClose: () => void; linkId?: number; onCreated?: (c: Collection) => void }) {
+export function NewCollectionSheet({ visible, onClose, linkId, onCreated, initialPublic = false }: { visible: boolean; onClose: () => void; linkId?: number; onCreated?: (c: Collection) => void; initialPublic?: boolean }) {
   const { create } = useCollectionMutations()
   const toast = useToast()
   const [title, setTitle] = useState('')
   const [pub, setPub] = useState(false)
   const [err, setErr] = useState('')
-  useEffect(() => { if (visible) { setTitle(''); setPub(false); setErr('') } }, [visible])
+  useEffect(() => { if (visible) { setTitle(''); setPub(initialPublic); setErr('') } }, [visible, initialPublic])
 
   async function submit() {
     if (!title.trim()) return setErr('Give it a name, like "Best React talks".')
@@ -229,6 +237,54 @@ const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: C.card },
   cover: { width: 52, height: 52, borderRadius: 14, backgroundColor: C.line2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   vis: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 24, borderRadius: 999 },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 24, backgroundColor: C.tanSoft, marginBottom: 6 },
   card: { borderRadius: 18, backgroundColor: C.card, padding: 14, gap: 10 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 10, borderRadius: 999, maxWidth: '100%' },
 })
+
+/** "Share this link": start a public collection with it, add it to one, or send the original link. */
+export function ShareLinkSheet({ visible, onClose, link }: { visible: boolean; onClose: () => void; link: { id: number; title: string | null; url: string } }) {
+  const cols = useCollections()
+  const m = useCollectionMutations()
+  const toast = useToast()
+  const [title, setTitle] = useState('')
+  const [shared, setShared] = useState<Collection | null>(null)
+  useEffect(() => { if (visible) { setTitle(''); setShared(null) } }, [visible])
+  const fail = (e: unknown) => toast({ text: `Couldn't share it: ${(e as Error).message}`, tone: 'err' })
+  const pub = (cols.data ?? []).filter((c) => c.is_public)
+  const create = () => m.create.mutate({ title: title.trim() || link.title?.slice(0, 80) || 'My picks', is_public: true, link_ids: [link.id] }, { onSuccess: setShared, onError: fail })
+  const addTo = (c: Collection) => (c.link_ids.includes(link.id) ? Promise.resolve(c) : m.add.mutateAsync({ id: c.id, linkId: link.id })).then(setShared, fail)
+  const send = (c: Collection) => Share.share({ message: `${c.title}\n${c.public_url}`, url: c.public_url, title: c.title }).catch(() => {})
+  return (
+    <Sheet visible={visible} onClose={onClose} label="Share this link">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Otto pose="wave" size={64} />
+        <View style={{ flex: 1 }}><T head size={22}>{shared ? 'Ready to share!' : 'Share with anyone'}</T><T size={13} color={C.ink3} numberOfLines={1}>{link.title || link.url}</T></View>
+      </View>
+      {shared ? (
+        <>
+          <T size={14} color={C.ink2}>Anyone with the link can see {shared.title} and save its links. Your notes and shelves stay private.</T>
+          <Pressable onPress={() => Clipboard.setStringAsync(shared.public_url).then(() => toast({ text: 'Link copied.', tone: 'ok' }))}><T size={13} color={C.lag} numberOfLines={1}>{shared.public_url}</T></Pressable>
+          <Button kind="primary" icon="share" title="Send the link" onPress={() => send(shared)} />
+          <Button icon="link" title="Copy link" onPress={() => Clipboard.setStringAsync(shared.public_url).then(() => toast({ text: 'Link copied.', tone: 'ok' }))} />
+        </>
+      ) : (
+        <>
+          <View style={[st.card, { backgroundColor: C.lagSoft }]}>
+            <T w={700} size={14}>Start a public collection with this link</T>
+            <Input value={title} onChangeText={setTitle} placeholder="Name it, like “Best React talks”" maxLength={120} accessibilityLabel="Collection name" />
+            <Button kind="primary" icon="globe" title="Share" busy={m.create.isPending} onPress={create} />
+          </View>
+          {pub.length > 0 && <T w={700} size={14}>Or add it to a public collection</T>}
+          {pub.map((c) => (
+            <Pressable key={c.id} accessibilityRole="button" onPress={() => addTo(c)} style={st.row}>
+              <Icon name="globe" size={18} color={C.lag} /><T w={600} size={15} style={{ flex: 1 }} numberOfLines={1}>{c.title}</T>
+              <T size={12} color={C.ink3}>{c.link_ids.includes(link.id) ? 'Already in it' : `${c.count} links`}</T>
+            </Pressable>
+          ))}
+          <Button kind="quiet" icon="share" title="Just send the original link" onPress={() => Share.share({ message: link.url, url: link.url }).catch(() => {})} />
+        </>
+      )}
+    </Sheet>
+  )
+}

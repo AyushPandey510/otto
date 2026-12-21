@@ -6,6 +6,7 @@ import './styles.css'
 import { afterAuth, tokenStore } from './api'
 import { AppShell } from './components/AppShell'
 import { SaveDialogProvider } from './components/SaveDialog'
+import { ShareDialogProvider } from './components/ShareDialog'
 import { ToastProvider } from './components/Toasts'
 import { applyBodyPrefs, prefs } from './lib/store'
 import AuthPage from './pages/AuthPage'
@@ -89,7 +90,9 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <ToastProvider>
           <SaveDialogProvider>
-            <App />
+            <ShareDialogProvider>
+              <App />
+            </ShareDialogProvider>
           </SaveDialogProvider>
         </ToastProvider>
       </BrowserRouter>

@@ -65,9 +65,20 @@ def _check_password_strength(password: str, email: str | None = None) -> None:
 
 # ---------------------------------------------------------------- schemas
 
+def clean_name(v: str | None) -> str | None:
+    """A display name as the user typed it: one line, trimmed, at most 50 characters; empty = none."""
+    v = " ".join((v or "").split())[:50]
+    return v or None
+
+
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=200)
+    name: str | None = Field(default=None, max_length=200)
+
+
+class ProfileIn(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
 
 
 class LoginIn(BaseModel):
@@ -315,7 +326,7 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
         email = body.email.strip().lower()
         _check_password_strength(body.password, email)
         try:
-            user = st.create_user(email, hash_password(body.password), list(CATEGORIES))
+            user = st.create_user(email, hash_password(body.password), list(CATEGORIES), name=clean_name(body.name))
         except Conflict:
             raise HTTPException(status.HTTP_409_CONFLICT, "email already registered") from None
         return TokenOut(token=issue_token(st, user, user_agent=ua(request)), email=user.email)
@@ -457,8 +468,14 @@ def create_app(queue: JobQueue | None = None, limiter: RateLimiter | None = None
 
     @app.get("/api/me")
     def me(user: User = Depends(user_dep)):
-        return {"id": user.id, "email": user.email, "created_at": user.created_at,
+        return {"id": user.id, "email": user.email, "name": user.name, "created_at": user.created_at,
                 "has_password": bool(user.password_hash), "google": bool(user.google_sub)}
+
+    @app.patch("/api/me")
+    def update_me(body: ProfileIn, user: User = Depends(user_dep), st: Store = Depends(db)):
+        """Set or clear the name the user wants to be called."""
+        st.update_user(user.id, name=clean_name(body.name))
+        return me(st.get_user(user.id))
 
     @app.delete("/api/me", status_code=204)
     def delete_account(body: DeleteAccount, request: Request, user: User = Depends(user_dep),

@@ -42,7 +42,7 @@ export default function ShelvesScreen() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={cats.isRefetching} onRefresh={() => { void cats.refetch() }} tintColor={C.lag} />}>
-      <Header title="Shelves" right={<IconButton icon="plus" label="Add a shelf" onPress={() => { setErr(''); setAdding(true) }} />}
+      <Header back title="Shelves" right={<IconButton icon="plus" label="Add a shelf" onPress={() => { setErr(''); setAdding(true) }} />}
         sub={cats.data ? `${total} ${total === 1 ? 'link' : 'links'} on ${used} ${used === 1 ? 'shelf' : 'shelves'}. Shelves with links show here. Press and hold your own shelves to remove them.` : undefined} />
       <View style={{ paddingHorizontal: 20, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8 }}>

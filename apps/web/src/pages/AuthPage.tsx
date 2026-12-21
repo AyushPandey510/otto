@@ -12,6 +12,7 @@ import { newPasswordProblem, passwordError } from '../lib/account'
 
 export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 'login' }) {
   const [mode, setMode] = useState(initial)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [show, setShow] = useState(false)
@@ -51,7 +52,7 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
     if (!pw) return setErr({ field: 'pw', text: 'Enter your password.' })
     setErr(null); setBusy(true)
     try {
-      const r = signup ? await api.signup(email.trim(), pw) : await api.login(email.trim(), pw)
+      const r = signup ? await api.signup(email.trim(), pw, name.trim() || null) : await api.login(email.trim(), pw)
       signedIn(r, signup)
     } catch (ex) {
       if (ex instanceof ApiError && ex.status === 409) setErr({ field: 'email', text: 'This email already has an account.', switchTo: 'login' })
@@ -93,6 +94,14 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
             <GoogleButton key={mode} text={signup ? 'signup_with' : 'signin_with'} onCredential={google} />
             <OrDivider />
           </>}
+          {signup && (
+            <div className="field">
+              <label htmlFor="name">Your name</label>
+              <input id="name" className="input" autoComplete="given-name" maxLength={50} value={name} onChange={(e) => setName(e.target.value)}
+                placeholder="What should Otto call you?" aria-describedby="name-hint" />
+              <p id="name-hint" className="hint">Otto greets you with it. It also shows on collections you make public.</p>
+            </div>
+          )}
           <div className="field">
             <label htmlFor="email">Email</label>
             <input id="email" className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}

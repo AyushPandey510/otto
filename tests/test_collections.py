@@ -127,3 +127,18 @@ def test_public_page_is_rate_limited(limited_client):
     with override(rl_public_ip="3/60"):
         codes = [limited_client.get(f"/api/public/collections/{c['slug']}").status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
+
+
+def test_user_name_set_at_signup_editable_and_shown_publicly(client):
+    r = client.post("/api/auth/signup", json={"email": "n@example.com", "password": "correct-horse", "name": "  Sushil   P "})
+    hd = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert client.get("/api/me", headers=hd).json()["name"] == "Sushil P"
+    c = client.post("/api/collections", json={"title": "Picks", "is_public": True}, headers=hd).json()
+    assert client.get(f"/api/public/collections/{c['slug']}").json()["owner_name"] == "Sushil P"
+    assert client.patch("/api/me", json={"name": "Otto Fan"}, headers=hd).json()["name"] == "Otto Fan"
+    assert client.patch("/api/me", json={"name": "   "}, headers=hd).json()["name"] is None
+    body = client.get(f"/api/public/collections/{c['slug']}").json()
+    assert body["owner_name"] is None and "n@example.com" not in str(body)
+    # No name given at signup: none is invented from the email.
+    hd2 = signup(client, "maria.lopez@example.com")
+    assert client.get("/api/me", headers=hd2).json()["name"] is None

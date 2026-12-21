@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
-import { useCategories, useLinks } from '../hooks'
+import { useCategories, useLinks, TAB_SPACE } from '../hooks'
 import { Icon } from '../components/Icon'
 import { ShelfPicker } from '../components/Sheet'
 import { Empty, ErrorState, FilterChip, RowSkeletons, ShelfChip, T, Tag } from '../components/ui'
@@ -54,7 +54,7 @@ export default function SearchScreen() {
         <FilterChip label="Videos" on={videos} onPress={() => setVideos(!videos)} />
       </ScrollView>
       {!active ? (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, gap: 12, paddingBottom: TAB_SPACE }}>
           {recent.length > 0 && (
             <>
               <T w={700} size={15} color={C.ink2}>Recent</T>
@@ -69,7 +69,7 @@ export default function SearchScreen() {
           keyExtractor={(l) => String(l.id)}
           keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={remember}
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40, gap: 10 }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: TAB_SPACE, gap: 10 }}
           ListHeaderComponent={res.items.length ? <T size={14} color={C.ink2} accessibilityLiveRegion="polite">{res.hasNextPage ? `${res.items.length}+ links match.` : `${res.items.length} ${res.items.length === 1 ? 'link matches' : 'links match'}.`} Searching titles, summaries, notes, tags and sites.</T> : undefined}
           renderItem={({ item }) => <Result l={item} q={q} />}
           onEndReached={() => res.hasNextPage && !res.isFetchingNextPage && res.fetchNextPage()}
