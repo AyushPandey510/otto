@@ -64,7 +64,7 @@ export default function AuthScreen({ initial, onBack, onSignedUp, onForgot }: { 
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.paper }}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 6, gap: 18 }} keyboardShouldPersistTaps="handled">
           <IconButton icon="back" label="Back" onPress={onBack} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

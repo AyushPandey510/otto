@@ -29,7 +29,7 @@ export default function ForgotPasswordScreen({ initialEmail, onBack }: { initial
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.paper }}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 6, gap: 18 }} keyboardShouldPersistTaps="handled">
           <IconButton icon="back" label="Back to log in" onPress={onBack} />
           {sent ? (

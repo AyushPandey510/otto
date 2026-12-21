@@ -7,12 +7,14 @@ import { Icon } from './Icon'
 import { ShelfIcon, T } from './ui'
 import { shelfLook } from '../lib/cats'
 
-/** Bottom sheet: dims the screen, rounded 28 px top, drag handle. Tap outside or back to close. */
+/** Bottom sheet: dims the screen, rounded 28 px top, drag handle. Tap outside or back to close.
+ * Android apps are edge-to-edge now, so the window no longer shrinks for the keyboard; "padding" on
+ * both platforms lifts the sheet above it (and adds nothing where the window did shrink). */
 export function Sheet({ visible, onClose, children, label }: { visible: boolean; onClose: () => void; children: ReactNode; label: string }) {
   const insets = useSafeAreaInsets()
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <Pressable style={st.scrim} onPress={onClose} accessibilityLabel="Close" />
         <View style={[st.sheet, { paddingBottom: insets.bottom + 20 }]} accessibilityViewIsModal accessibilityLabel={label}>
           <View style={st.handle} />
