@@ -29,7 +29,7 @@
       "destination": "https://pv8i01z4wg.execute-api.ap-south-1.amazonaws.com/api/:path*"
     },
     {
-      "source": "/((?!api/|assets/).*)",
+      "source": "/((?!api/|assets/|_vercel/).*)",
       "destination": "/index.html"
     }
   ],

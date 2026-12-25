@@ -29,6 +29,9 @@ Client-only preferences (calm mode, pinned shelves, view, "3 for today" dismissa
 
 PWA: see "Web app on Vercel" in the root README. To try the real service worker locally: `npm run build && npm run preview` (`npm run dev` uses a do-nothing one).
 
+Analytics: Vercel Web Analytics (`<Analytics />` in `src/main.tsx`), page views only. `src/lib/analytics.ts` strips private values from
+addresses before they are sent; add any new route that has a private value in its path there.
+
 Build: `npm run build` → `dist/`. In production serve `dist/` on the same domain as the API, or set `VITE_API_URL` at build time and add the web origin to `LINKVAULT_CORS_ORIGINS` on the API.
 
 The previous MVP UI is kept in `apps/web-previous-ui/` for reference.

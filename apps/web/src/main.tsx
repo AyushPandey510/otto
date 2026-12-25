@@ -2,12 +2,14 @@ import { StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Analytics } from '@vercel/analytics/react'
 import './styles.css'
 import { afterAuth, tokenStore } from './api'
 import { AppShell } from './components/AppShell'
 import { SaveDialogProvider } from './components/SaveDialog'
 import { ShareDialogProvider } from './components/ShareDialog'
 import { ToastProvider } from './components/Toasts'
+import { beforeSend } from './lib/analytics'
 import './lib/install'
 import { applyBodyPrefs, prefs } from './lib/store'
 import AuthPage from './pages/AuthPage'
@@ -56,6 +58,7 @@ function App() {
   return (
     <>
       <Title />
+      <Analytics beforeSend={beforeSend} />
       <Routes>
         <Route path="/login" element={token ? <Navigate to={afterAuth.path} replace /> : <AuthPage initial="login" />} />
         <Route path="/signup" element={token ? <Navigate to={afterAuth.path} replace /> : <AuthPage initial="signup" />} />
