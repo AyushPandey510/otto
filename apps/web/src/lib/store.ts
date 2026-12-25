@@ -27,10 +27,11 @@ export interface Prefs {
   onboarded: string[]        // emails that finished or skipped onboarding
   todayHidden: { day: string; ids: number[] }
   confirmed: number[]        // low-confidence links the user said were on the right shelf
+  installHidden: boolean     // closed the "Install LinkVault" offer on Home
 }
 export const prefs = createStore<Prefs>('linkvault_prefs', {
   calm: false, big: false, view: 'grid', pinned: [], onboarded: [],
-  todayHidden: { day: '', ids: [] }, confirmed: [],
+  todayHidden: { day: '', ids: [] }, confirmed: [], installHidden: false,
 })
 
 export function applyBodyPrefs(p: Prefs) {

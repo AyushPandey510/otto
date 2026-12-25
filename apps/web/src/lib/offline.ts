@@ -31,7 +31,9 @@ export async function flushOutbox(): Promise<number> {
     while (outbox.length && navigator.onLine) {
       const [next] = outbox
       try { await api.saveLink(next.url, { note: next.note, source: 'web' }) } catch (e) {
-        if ((e as { status?: number }).status === undefined) break // network again: keep it queued
+        // No answer, signed out, rate limited or a server problem: keep it queued for next time.
+        const status = (e as { status?: number }).status
+        if (status === undefined || status === 401 || status === 429 || status >= 500) break
       }
       outbox = outbox.slice(1)
       sent++

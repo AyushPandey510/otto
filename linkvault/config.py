@@ -87,6 +87,10 @@ class Settings:
     # CloudFront adds this secret header to every request it forwards to API Gateway. When set,
     # requests without it are refused, so nobody can skip CloudFront (and its WAF/rate limits).
     origin_secret: str | None = field(default_factory=lambda: os.getenv("LINKVAULT_ORIGIN_SECRET") or None)
+    # Vercel serves the web app and forwards /api/* here, adding this secret in X-LinkVault-Proxy
+    # (apps/web/vercel.json). It only proves the visitor IP Vercel reports can be trusted for rate
+    # limits; requests without it (the phone app) still work and count by their own IP.
+    proxy_secret: str | None = field(default_factory=lambda: os.getenv("LINKVAULT_PROXY_SECRET") or None)
     max_body_bytes: int = field(default_factory=lambda: _int("LINKVAULT_MAX_BODY_BYTES", 256 * 1024))
 
     # ---- sessions

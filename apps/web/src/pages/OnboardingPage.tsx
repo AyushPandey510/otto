@@ -75,7 +75,7 @@ function Ways({ back, next }: { back: () => void; next: () => void }) {
       <div><h1 style={{ fontSize: 30 }}>Save from anywhere</h1><p className="muted" style={{ fontSize: 17 }}>People who save at the moment they find something are the ones who find it again. Here are three ways.</p></div>
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
         <Card icon="bolt" title="On your computer"><p className="small muted">Drag this button to your bookmarks bar. Click it on any page to save that page.</p><Bookmarklet label="Save to LinkVault" /></Card>
-        <Card icon="phone" title="On your phone"><p className="small muted">Open LinkVault in your phone's browser and choose <b>Add to Home Screen</b>. Then use <b>Share → LinkVault</b> from any app. On Android this works today, the iPhone app is coming.</p></Card>
+        <Card icon="phone" title="On your phone"><p className="small muted">Open LinkVault in your phone's browser and choose <b>Add to Home Screen</b>. Then use <b>Share → LinkVault</b> from any app. That works on Android. On iPhone, copy the link and tap + in LinkVault.</p></Card>
         <Card icon="link" title="Right here"><p className="small muted">Copy a link, then press <span className="kbd">Ctrl</span> <span className="kbd">V</span> anywhere in LinkVault. Or use the orange <b>Save link</b> button.</p></Card>
       </div>
       <div className="row"><button className="btn btn-q" onClick={back}><Icon name="back" size={18} />Back</button><span className="grow" /><button className="btn btn-p" onClick={next}>Next<Icon name="chev" size={18} /></button></div>

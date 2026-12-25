@@ -84,11 +84,11 @@ export function Empty({ pose = 'pebble', title, children, actions }: { pose?: Ot
 }
 
 export function ErrorState({ title = "Couldn't load this", error, onRetry }: { title?: string; error?: unknown; onRetry?: () => void }) {
-  const offline = !navigator.onLine
+  const offline = !navigator.onLine || error instanceof TypeError // fetch() got no answer at all
   return (
-    <Empty pose="oops" title={offline ? "You're offline" : title}
+    <Empty pose="oops" title={offline ? "Can't reach LinkVault" : title}
       actions={onRetry && <button className="btn" onClick={onRetry}><Icon name="refresh" size={18} />Try again</button>}>
-      {offline ? 'Your links are safe. Reconnect and try again.'
+      {offline ? 'Your links are safe. Check your connection and try again. You can still save new links with +.'
         : <>Something went wrong on our side, not yours. {error instanceof Error && error.message ? <span className="muted">({error.message})</span> : null}</>}
     </Empty>
   )

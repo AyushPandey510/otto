@@ -1,16 +1,19 @@
 {
+  "id": "/",
   "name": "LinkVault",
   "short_name": "LinkVault",
+  "description": "Save links from anywhere. Otto sorts them onto shelves and writes a short summary of each.",
+  "lang": "en",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#F6F7FB",
   "theme_color": "#F6F7FB",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
   "icons": [
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    },
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
@@ -20,6 +23,29 @@
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Search your links",
+      "short_name": "Search",
+      "url": "/search"
+    },
+    {
+      "name": "Shared collections",
+      "short_name": "Collections",
+      "url": "/collections"
     }
   ],
   "share_target": {
@@ -30,6 +56,5 @@
       "text": "text",
       "url": "url"
     }
-  },
-  "description": "Save links from anywhere. Otto sorts them onto shelves and writes a short summary of each."
+  }
 }

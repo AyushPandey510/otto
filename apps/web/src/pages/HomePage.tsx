@@ -2,6 +2,7 @@ import { Link as RL, useNavigate } from 'react-router-dom'
 import { isProcessing, type Link } from '@linkvault/api-client'
 import { Bookmarklet } from '../components/Bookmarklet'
 import { Icon } from '../components/Icon'
+import { InstallBanner } from '../components/InstallApp'
 import { LinkCard, LinkList, useOpenLink, ViewToggle } from '../components/LinkCard'
 import { Otto } from '../components/Otto'
 import { useSaveDialog } from '../components/SaveDialog'
@@ -49,6 +50,7 @@ export default function HomePage() {
 
   return (
     <>
+      <InstallBanner />
       <section className="hero">
         <Otto pose={working.some(isProcessing) ? 'read' : 'wave'} size={132} bob />
         <div className="grow" style={{ minWidth: 220 }}>
@@ -108,6 +110,7 @@ function TodayCard({ l }: { l: Link }) {
 function Welcome({ name, onSave }: { name?: string; onSave: () => void }) {
   return (
     <div className="stack" style={{ alignItems: 'center', gap: 24, paddingTop: 20 }}>
+      <InstallBanner />
       <div className="empty" style={{ paddingBottom: 0 }}>
         <Otto pose="pebble" size={150} bob />
         <h1 style={{ fontSize: 30 }}>{name ? `Welcome, ${name}!` : 'Welcome!'} Your vault is ready.</h1>
@@ -117,7 +120,7 @@ function Welcome({ name, onSave }: { name?: string; onSave: () => void }) {
       <div className="grid" style={{ width: '100%', maxWidth: 880, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
         <div className="card stack" style={{ padding: 20, gap: 10 }}><Icon name="bolt" size={24} color="var(--lag)" /><b>From any website</b><p className="small muted">Drag this to your bookmarks bar.</p><Bookmarklet /></div>
         <div className="card stack" style={{ padding: 20, gap: 10 }}><Icon name="link" size={24} color="var(--lag)" /><b>Paste anywhere</b><p className="small muted">Copy a link and press Ctrl V (⌘ V on a Mac) anywhere in LinkVault.</p></div>
-        <div className="card stack" style={{ padding: 20, gap: 10 }}><Icon name="phone" size={24} color="var(--lag)" /><b>From your phone</b><p className="small muted">Add LinkVault to your home screen, then share links to it from any app.</p></div>
+        <div className="card stack" style={{ padding: 20, gap: 10 }}><Icon name="phone" size={24} color="var(--lag)" /><b>From your phone</b><p className="small muted">Install LinkVault from your browser menu. On Android you can then share links to it from any app.</p></div>
       </div>
     </div>
   )

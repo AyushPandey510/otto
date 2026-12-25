@@ -143,6 +143,17 @@ Then point `app.yourdomain.com` at the `CloudFrontDomain` output (Route 53 alias
 
 To try it without a domain: `sam deploy --config-env dev --parameter-overrides Stage=dev MailProvider=log OriginSecret=...` and open the `AppUrl` output (`MailProvider=log` writes password-reset emails to the logs instead of sending them through SES).
 
+### Web app on Vercel (while CloudFront is not available)
+
+`apps/web/vercel.json` builds the web app and forwards `/api/*` to the dev stack's API Gateway URL, so the browser still talks to one address. If the API URL ever changes, change it there.
+
+1. Vercel → **Add New → Project**, import the repo, set **Root Directory** to `apps/web`. The rest is read from `vercel.json`.
+2. Environment variable `LINKVAULT_PROXY_SECRET` = the stack's `OriginSecret`. The API then trusts the visitor IP Vercel reports, so rate limits count per visitor. Without it everything works, but all web visitors share Vercel's IP limits.
+3. Google Cloud → Clients → LinkVault web → **Authorized JavaScript origins**: add `https://<project>.vercel.app`.
+4. Redeploy the backend with `WebUrl=https://<project>.vercel.app` (GitHub variable `WEB_URL` for the Actions deploy), so reset emails and links shared from the phone app point at the live site.
+
+The web app is installable (PWA): `vite-plugin-pwa` writes the service worker at build time, so it opens offline and queues links you save. On Android it appears in the Share menu (`share_target` in `public/manifest.webmanifest`). iOS has no share target for web apps. API answers are never cached on the device.
+
 CI (`.github/workflows/ci.yml`) lints and tests the backend, validates the SAM template, builds the Lambda image, and builds/type-checks the web and mobile apps. Running it manually with **deploy** ticked deploys to AWS using a GitHub OIDC role (`AWS_DEPLOY_ROLE_ARN` secret).
 
 ## Assumptions (open questions not answered yet)

@@ -7,6 +7,7 @@ import { useToast } from '../components/Toasts'
 import { Empty, ErrorState, Favicon, ShelfChip, Skel } from '../components/ui'
 import { useCollection, useCollectionMutations } from '../hooks'
 import { PublicToggle, VisibilityChip } from './CollectionsPage'
+import { collectionUrl } from '../lib/urls'
 
 export default function CollectionPage() {
   const id = Number(useParams().id) || null
@@ -33,8 +34,8 @@ function Editor({ c }: { c: CollectionDetail }) {
   const patch = (p: Parameters<typeof m.update.mutate>[0]['patch'], msg?: string) =>
     m.update.mutate({ id: c.id, patch: p }, { onSuccess: () => msg && toast({ text: msg, tone: 'ok' }), onError: fail })
 
-  const copy = () => navigator.clipboard?.writeText(c.public_url).then(() => toast({ text: 'Link copied. Anyone with it can open this collection.', tone: 'ok' }))
-  const share = () => navigator.share ? navigator.share({ title: c.title, url: c.public_url }).catch(() => {}) : copy()
+  const copy = () => navigator.clipboard?.writeText(collectionUrl(c)).then(() => toast({ text: 'Link copied. Anyone with it can open this collection.', tone: 'ok' }))
+  const share = () => navigator.share ? navigator.share({ title: c.title, url: collectionUrl(c) }).catch(() => {}) : copy()
 
   const move = (i: number, d: -1 | 1) => {
     const ids = c.items.map((x) => x.link_id)
@@ -70,10 +71,10 @@ function Editor({ c }: { c: CollectionDetail }) {
           onChange={(v) => patch({ is_public: v }, v ? 'Public now. Share the link below.' : 'Private now. The public link stops working.')} />
         {c.is_public && (
           <div className="row wrap" style={{ gap: 8 }}>
-            <input className="input grow" readOnly value={c.public_url} aria-label="Public link" style={{ minWidth: 220, height: 44 }} onFocus={(e) => e.target.select()} />
+            <input className="input grow" readOnly value={collectionUrl(c)} aria-label="Public link" style={{ minWidth: 220, height: 44 }} onFocus={(e) => e.target.select()} />
             <button className="btn" onClick={copy}><Icon name="link" size={18} />Copy link</button>
             <button className="btn" onClick={share}><Icon name="share" size={18} />Share</button>
-            <a className="btn btn-q" href={c.public_url} target="_blank" rel="noreferrer"><Icon name="ext" size={18} />View</a>
+            <a className="btn btn-q" href={collectionUrl(c)} target="_blank" rel="noreferrer"><Icon name="ext" size={18} />View</a>
           </div>
         )}
         {c.is_public && c.copies > 0 && <p className="xs muted">Saved into {c.copies} other {c.copies === 1 ? 'vault' : 'vaults'} so far.</p>}

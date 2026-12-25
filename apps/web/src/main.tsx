@@ -8,6 +8,7 @@ import { AppShell } from './components/AppShell'
 import { SaveDialogProvider } from './components/SaveDialog'
 import { ShareDialogProvider } from './components/ShareDialog'
 import { ToastProvider } from './components/Toasts'
+import './lib/install'
 import { applyBodyPrefs, prefs } from './lib/store'
 import AuthPage from './pages/AuthPage'
 import CollectionPage from './pages/CollectionPage'
@@ -25,7 +26,8 @@ import SettingsPage from './pages/SettingsPage'
 import ShelvesPage from './pages/ShelvesPage'
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 5000 } },
+  // networkMode 'always': offline, show "can't reach LinkVault" instead of loading forever.
+  defaultOptions: { queries: { networkMode: 'always', refetchOnReconnect: true, retry: 1, refetchOnWindowFocus: true, staleTime: 5000 } },
 })
 
 function Title() {

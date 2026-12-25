@@ -24,7 +24,13 @@ export function useSaveUrl() {
       toast({ text: "You're offline. Saved on this device, it will sync when you're back.", tone: 'ok' })
       return null
     }
-    const link = await save.mutateAsync({ url, note })
+    let link: Link
+    try { link = await save.mutateAsync({ url, note }) } catch (e) {
+      if (e instanceof ApiError) throw e
+      queueSave(url, note) // no answer at all, even though the device says it's online
+      toast({ text: "Can't reach LinkVault. Saved on this device, it will sync later.", tone: 'ok' })
+      return null
+    }
     if (ageMs(link.created_at) > 15000) {
       toast({ text: `Already in your vault, saved ${timeAgo(link.created_at)}.`, action: { label: 'Show me', run: () => openLink(link.id) } })
     } else {

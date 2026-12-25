@@ -51,6 +51,13 @@ Parameters:
     Description: >
       false = skip CloudFront and the web bucket (for accounts AWS has not yet verified for CloudFront).
       The API is then reached directly at the ApiUrl output, and the web app runs locally against it.
+  WebUrl:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(https://[^/]+)?$"
+    Description: >
+      Where the web app is hosted when it is not on CloudFront, e.g. https://otto.vercel.app (no trailing
+      slash). Used in password-reset emails and shared collection links. Only with UseCloudFront=false.
   GoogleClientId:
     Type: String
     Default: ""
@@ -74,6 +81,7 @@ Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
   IsProd: !Equals [!Ref Stage, prod]
   UseCdn: !Equals [!Ref UseCloudFront, "true"]
+  HasWebUrl: !Not [!Equals [!Ref WebUrl, ""]]
 
 Globals:
   Function:
@@ -91,9 +99,11 @@ Globals:
         # Without a custom domain (dev/staging) the web app and API share the CloudFront origin.
         # Without CloudFront, the web app runs on a laptop (Vite on :5173, Expo web on :8081) and calls
         # the API Gateway URL directly, so the origin-secret check is off.
-        LINKVAULT_PUBLIC_URL: !If [HasDomain, !Sub "https://${DomainName}", !If [UseCdn, !Ref AWS::NoValue, "http://localhost:5173"]]
+        LINKVAULT_PUBLIC_URL: !If [HasDomain, !Sub "https://${DomainName}", !If [UseCdn, !Ref AWS::NoValue, !If [HasWebUrl, !Ref WebUrl, "http://localhost:5173"]]]
         LINKVAULT_CORS_ORIGINS: !If [HasDomain, !Sub "https://${DomainName}", !If [UseCdn, !Ref AWS::NoValue, "http://localhost:5173,http://localhost:8081"]]
         LINKVAULT_ORIGIN_SECRET: !If [UseCdn, !Ref OriginSecret, ""]
+        # Without CloudFront, Vercel's /api proxy sends the same secret to vouch for the visitor's IP.
+        LINKVAULT_PROXY_SECRET: !If [UseCdn, "", !Ref OriginSecret]
         LINKVAULT_MAIL: !Ref MailProvider
         LINKVAULT_MAIL_FROM: !Ref MailFrom
         LINKVAULT_STUCK_AFTER_S: "300"

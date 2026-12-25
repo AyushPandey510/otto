@@ -19,9 +19,9 @@ export default function AuthPage({ initial = 'signup' }: { initial?: 'signup' | 
   const [err, setErr] = useState<{ field?: 'email' | 'pw'; text: string; switchTo?: 'login' } | null>(null)
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
-  // ?next=/c/<slug>: go back to the public collection the visitor came from.
+  // ?next=: go back to the public collection the visitor came from, or finish saving a shared link.
   const nextParam = useSearchParams()[0].get('next')
-  const next = nextParam && /^\/c\/[a-z0-9-]+$/.test(nextParam) ? nextParam : null
+  const next = nextParam && /^\/(c\/[a-z0-9-]+$|save\?)/.test(nextParam) ? nextParam : null
   const signup = mode === 'signup'
   const googleOn = useGoogleClientId() !== null
 

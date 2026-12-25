@@ -6,6 +6,7 @@ import { api } from '../api'
 import { AccountSection, DangerZone, SessionsSection } from '../components/AccountSettings'
 import { Bookmarklet } from '../components/Bookmarklet'
 import { Icon } from '../components/Icon'
+import { InstallRow } from '../components/InstallApp'
 import { Otto } from '../components/Otto'
 import { useToast } from '../components/Toasts'
 import { Switch } from '../components/ui'
@@ -47,7 +48,7 @@ export default function SettingsPage() {
             <div className="grow" style={{ minWidth: 240 }}><b>Bookmarklet</b><p className="small muted">Drag the button to your bookmarks bar. Click it on any page to save it without leaving that page.</p></div>
             <Bookmarklet />
           </div>
-          <div><b>Phone</b><p className="small muted">Open LinkVault in Chrome on Android and choose <b>Add to Home screen</b>. LinkVault then shows up in the Share menu of every app.</p></div>
+          <InstallRow />
         </section>
 
         <section className="card row wrap" style={{ padding: 24, gap: 16 }} aria-labelledby="s-rules">

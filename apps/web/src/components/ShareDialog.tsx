@@ -4,6 +4,7 @@ import { useCollectionMutations, useCollections } from '../hooks'
 import { Icon } from './Icon'
 import { Otto } from './Otto'
 import { useToast } from './Toasts'
+import { collectionUrl } from '../lib/urls'
 
 type OpenShare = (l: Pick<Link, 'id' | 'title' | 'url'>) => void
 const Ctx = createContext<OpenShare>(() => {})
@@ -59,11 +60,11 @@ function ShareDialog({ link, onClose }: { link: Pick<Link, 'id' | 'title' | 'url
           <div className="stack" style={{ gap: 12 }}>
             <p className="small">Anyone with this link can see <b>{shared.title}</b> and save its links. Your notes and shelves stay private.</p>
             <div className="row" style={{ gap: 8 }}>
-              <input className="input grow" readOnly value={shared.public_url} aria-label="Public link" onFocus={(e) => e.target.select()} />
-              <button className="btn btn-p" onClick={() => copy(shared.public_url)}><Icon name="link" size={18} />Copy</button>
+              <input className="input grow" readOnly value={collectionUrl(shared)} aria-label="Public link" onFocus={(e) => e.target.select()} />
+              <button className="btn btn-p" onClick={() => copy(collectionUrl(shared))}><Icon name="link" size={18} />Copy</button>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              {'share' in navigator && <button className="btn btn-sm" onClick={() => navigator.share({ title: shared.title, url: shared.public_url }).catch(() => {})}><Icon name="share" size={16} />More ways to share</button>}
+              {'share' in navigator && <button className="btn btn-sm" onClick={() => navigator.share({ title: shared.title, url: collectionUrl(shared) }).catch(() => {})}><Icon name="share" size={16} />More ways to share</button>}
               <a className="btn btn-sm btn-q" href={`/collections/${shared.id}`}><Icon name="edit" size={16} />Edit collection</a>
               <span className="grow" />
               <button className="btn btn-sm btn-q" onClick={() => setShared(null)}>Share somewhere else</button>

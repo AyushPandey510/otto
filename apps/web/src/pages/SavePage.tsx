@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link as RLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, firstUrl, isProcessing, type Link } from '@linkvault/api-client'
 import { api } from '../api'
@@ -15,6 +15,7 @@ import { queueSave } from '../lib/offline'
 // PWA share target (/save?title=&text=&url=), declared in public/manifest.webmanifest.
 export default function SavePage({ loggedIn }: { loggedIn: boolean }) {
   const [params] = useSearchParams()
+  const { search } = useLocation()
   const url = firstUrl(params.get('url'), params.get('text'), params.get('title'))
   const source = params.get('source') === 'bookmarklet' ? 'bookmarklet' : 'share'
   const popup = source === 'bookmarklet' && !!window.opener
@@ -30,7 +31,8 @@ export default function SavePage({ loggedIn }: { loggedIn: boolean }) {
     started.current = true // StrictMode runs effects twice in dev; save once.
     if (!navigator.onLine) { queueSave(url); setQueued(true); return }
     api.saveLink(url, { source }).then((l) => { setSaved(l); setDup(ageMs(l.created_at) > 15000) },
-      (e) => setError(e instanceof ApiError ? e.message : 'network'))
+      // Phones often report being online without a working connection, so keep the link either way.
+      (e) => { if (e instanceof ApiError) setError(e.message); else { queueSave(url); setQueued(true) } })
   }, [loggedIn, url, source])
 
   const live = useQuery({
@@ -59,8 +61,9 @@ export default function SavePage({ loggedIn }: { loggedIn: boolean }) {
     <Frame>
       <Otto pose="wave" size={96} />
       <h1 style={{ fontSize: 24 }}>Log in to save this</h1>
-      <p className="muted">You're not logged in to LinkVault in this browser yet. Log in, then click Save again.</p>
-      <a className="btn btn-p" href="/login" target={popup ? '_blank' : undefined} rel="noreferrer">Log in to LinkVault</a>
+      <p className="muted">You're not logged in to LinkVault in this browser yet. {popup ? 'Log in, then click Save again.' : 'Log in and it saves right after.'}</p>
+      {popup ? <a className="btn btn-p" href="/login" target="_blank" rel="noreferrer">Log in to LinkVault</a>
+        : <RLink className="btn btn-p" to={`/login?next=${encodeURIComponent(`/save${search}`)}`}>Log in to LinkVault</RLink>}
     </Frame>
   )
   if (!url) return (
@@ -75,7 +78,7 @@ export default function SavePage({ loggedIn }: { loggedIn: boolean }) {
     <Frame>
       <Otto pose="pebble" size={96} />
       <h1 style={{ fontSize: 24 }}>Saved on this device</h1>
-      <p className="muted">You're offline. LinkVault will finish saving this link as soon as you're back online.</p>
+      <p className="muted">LinkVault can't be reached right now. It finishes saving this link the next time you open it online.</p>
       <button className="btn btn-p" onClick={done}>Done</button>
     </Frame>
   )
@@ -83,7 +86,7 @@ export default function SavePage({ loggedIn }: { loggedIn: boolean }) {
     <Frame>
       <Otto pose="oops" size={96} />
       <h1 style={{ fontSize: 24 }}>Couldn't save this link</h1>
-      <p className="muted">{error === 'network' ? "LinkVault didn't answer. Check your connection and try again." : error}</p>
+      <p className="muted">{error}</p>
       <div className="row"><button className="btn btn-p" onClick={() => location.reload()}><Icon name="refresh" size={18} />Try again</button>{popup && <button className="btn" onClick={() => window.close()}>Close</button>}</div>
     </Frame>
   )

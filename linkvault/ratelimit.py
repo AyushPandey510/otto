@@ -6,6 +6,7 @@ never takes the whole API down. API Gateway's own throttling sits in front as a 
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import threading
@@ -91,6 +92,11 @@ def client_ip(request: Request) -> str:
     viewer = request.headers.get("cloudfront-viewer-address")
     if viewer and settings.origin_secret and request.headers.get("x-origin-verify") == settings.origin_secret:
         return viewer.rsplit(":", 1)[0].strip("[]")
+    # Behind Vercel's /api proxy, where API Gateway only sees Vercel's own address.
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip and settings.proxy_secret and hmac.compare_digest(
+            request.headers.get("x-linkvault-proxy", "").encode(), settings.proxy_secret.encode()):
+        return real_ip.strip()
     event = request.scope.get("aws.event") or {}
     src = (event.get("requestContext", {}).get("http", {}) or {}).get("sourceIp")
     if src:

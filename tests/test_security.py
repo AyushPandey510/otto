@@ -169,6 +169,23 @@ def test_lambda_source_ip_used_for_limits():
     assert client_ip(req) == "203.0.113.9"
 
 
+def test_vercel_proxy_ip_needs_the_secret():
+    from starlette.requests import Request
+
+    from linkvault.ratelimit import client_ip
+
+    def ip(proxy):
+        headers = [(b"x-real-ip", b"198.51.100.7")] + ([(b"x-linkvault-proxy", proxy)] if proxy else [])
+        return client_ip(Request({"type": "http", "headers": headers, "client": ("10.0.0.1", 1),
+                                  "aws.event": {"requestContext": {"http": {"sourceIp": "203.0.113.9"}}}}))
+
+    with override(proxy_secret="s3cret"):
+        assert ip(b"s3cret") == "198.51.100.7"
+        assert ip(b"wrong") == ip(b"\xff") == ip(None) == "203.0.113.9"
+    with override(proxy_secret=None):
+        assert ip(b"") == ip(b"$LINKVAULT_PROXY_SECRET") == "203.0.113.9"
+
+
 def test_production_config_refuses_unsafe_defaults():
     with pytest.raises(ConfigError) as e:
         Settings(env="production", dynamodb_endpoint="http://localhost:8000").validate()
