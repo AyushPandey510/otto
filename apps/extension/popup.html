@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>LinkVault</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header><img src="icons/48.png" alt="" width="32" height="32"><b>LinkVault</b></header>
+
+    <section id="saving" hidden>
+      <h1 id="s-title" role="status">Saving…</h1>
+      <p id="s-page" class="page"></p>
+      <p id="s-info"></p>
+      <div class="row">
+        <button id="undo" hidden>Undo</button>
+        <button id="retry" class="main" hidden>Try again</button>
+        <a id="open" class="btn" target="_blank" rel="noreferrer">Open my links</a>
+      </div>
+    </section>
+
+    <section id="login" hidden>
+      <h1>Sign in to save links</h1>
+      <p id="l-why" role="status"></p>
+      <button id="site" class="main">Continue on the LinkVault website</button>
+      <p class="hint">Use this for Google sign-in or a new account. Once you're logged in there, the extension is too.</p>
+      <div class="or">or</div>
+      <form id="form">
+        <label>Email<input name="email" type="email" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <p id="l-error" class="error" role="alert"></p>
+        <button>Sign in</button>
+      </form>
+    </section>
+
+    <section id="ready" hidden>
+      <h1>You're all set</h1>
+      <p id="r-saved" role="status"></p>
+      <ul>
+        <li><b>Select a link</b> on any page and click the <b>Save</b> button beside it.</li>
+        <li><b>Save the page you're on</b> by clicking the LinkVault icon in the toolbar, or with <kbd id="key">Alt+Shift+S</kbd>.</li>
+        <li><b>Right-click</b> any link or page works too.</li>
+      </ul>
+      <p class="hint">Tabs that were already open need one reload first. To keep the icon in view, click the puzzle piece in the toolbar and pin LinkVault.</p>
+    </section>
+
+    <footer id="foot" hidden><span id="email"></span><button id="out" class="link">Sign out</button></footer>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

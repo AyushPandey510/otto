@@ -10,6 +10,7 @@ Save a link from anywhere and LinkVault reads the page, files it onto a shelf (c
 | `infra/` | AWS SAM template (Lambda, DynamoDB, SQS, S3 + CloudFront), Lambda image, deploy scripts |
 | `apps/web/` | **React** web app (Vite + TypeScript). See its README |
 | `apps/mobile/` | **React Native** app (Expo) with Share-menu saving. See its README |
+| `apps/extension/` | **Browser extension** (Chrome, Edge, Brave): select a link and click Save, or save the current page. See its README |
 | `packages/api-client/` | Typed TypeScript API client shared by web and mobile |
 
 ## Architecture (AWS, serverless)
@@ -168,4 +169,4 @@ CI (`.github/workflows/ci.yml`) lints and tests the backend, validates the SAM t
 - Email verification at signup; WAF on CloudFront with bot control
 - OpenSearch Serverless for full-text search once libraries are large
 - Use the user's custom categories in the automatic pick
-- Browser extension, iOS share extension, save by email
+- Browser extension on the Chrome Web Store, iOS share extension, save by email
